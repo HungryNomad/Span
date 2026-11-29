@@ -282,6 +282,17 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-t
 .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 9px 10px 9px 16px; border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 13.5px; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
 .toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast button { flex: none; border: 0; border-radius: 8px; padding: 6px 12px; background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer; }
+.toast:has(button[hidden]) { padding-right: 16px; }
+/* With an item's popup open (it covers the bottom on a phone), the toast moves to the top. */
+body:has(.sheet:not([hidden])) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
+
+/* Drag lock: locked, nothing drags, so a swipe always scrolls */
+.ctl-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.btn.lock { display: inline-flex; align-items: center; gap: 5px; }
+.btn.lock svg { width: 14px; height: 14px; }
+.btn.lock[aria-pressed="false"] { border-color: var(--c-orange); color: var(--ink); background: color-mix(in srgb, var(--c-orange) 16%, var(--surface)); }
+.locked .ln-h, .locked .handle { display: none; }
+.locked .s-chart .plot svg { touch-action: pan-x pan-y; cursor: default; }
 
 /* Costs and People fold into a menu on phones */
 .more > summary { display: none; }
