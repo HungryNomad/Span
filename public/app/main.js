@@ -22,6 +22,7 @@ import { RouteMap } from './routemap.js';
 import { Sheet } from './sheet.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
+import { describeChange } from './history.js';
 import { decidingSample } from './trip.js';
 import { $, esc } from './ui.js';
 
@@ -63,8 +64,43 @@ let saveTimer = 0;
 let loaded = false;
 /** How long the Undo toast stays, in ms. */
 const UNDO_MS = 8000;
-/** The pending undo: the plan as it was, and what to do once it can't be undone. */
-let undo = /** @type {{before: import('./model.js').PlanDoc, expire: () => void, timer: number} | null} */ (null);
+/** How long the note after an undo stays, in ms. */
+const UNDONE_MS = 2500;
+/**
+ * The pending undo: the plan as it was, what to do once it can't be undone,
+ * and which change it is (more of the same change while it shows, like the
+ * rest of a drag, folds into it).
+ */
+let undo = /** @type {{before: import('./model.js').PlanDoc, expire: () => void, timer: number, key: string} | null} */ (null);
+/** Timer that hides the note after an undo. */
+let undoneTimer = 0;
+
+/**
+ * Shows the toast.
+ * @param {string} text
+ * @param {boolean} canUndo Whether it offers Undo.
+ */
+function toast(text, canUndo) {
+  clearTimeout(undoneTimer);
+  $('#toast-t').textContent = text;
+  $('#toast-undo').hidden = !canUndo;
+  $('#toast').hidden = false;
+}
+
+/**
+ * Puts the plan back as it was, with nothing to undo afterwards.
+ * @param {import('./model.js').PlanDoc} before
+ */
+function restore(before) {
+  for (const k of Object.keys(app.doc)) if (!(k in before)) delete /** @type {Record<string, unknown>} */ (app.doc)[k];
+  Object.assign(app.doc, before);
+  // A selected item the undo took away closes.
+  const id = app.sel?.match(/^(?:item|edit):(.+)$/)?.[1];
+  if (id && !byId(app.doc, id)) app.sel = null;
+  if (app.drill && !byId(app.doc, app.drill)) app.drill = null;
+  renderAll();
+  scheduleSave();
+}
 
 /** Saves which items are expanded, per plan. */
 function storeOpen() { if (planId) store(`span-open:${planId}`, JSON.stringify([...app.open])); }
@@ -81,10 +117,22 @@ const app = {
   view: VIEWS.find((v) => v === load('span-view')) ?? 'lanes',
   planId: null,
   planName: '',
+  locked: true,
   change(fn) {
+    const before = structuredClone(app.doc);
     fn(app.doc);
     renderAll();
     scheduleSave();
+    const what = describeChange(before, app.doc);
+    if (!what) return;
+    if (undo && undo.key === what.key) {
+      // More of the same change (a drag, typing): one step to undo, from where it began.
+      clearTimeout(undo.timer);
+      undo.timer = window.setTimeout(settleUndo, UNDO_MS);
+      toast(what.text, true);
+      return;
+    }
+    app.undoable(what.text, before, undefined, what.key);
   },
   select(sel) {
     app.sel = sel;
@@ -107,11 +155,10 @@ const app = {
     timeline.reset();
     renderAll();
   },
-  undoable(text, before, expire = () => {}) {
+  undoable(text, before, expire = () => {}, key = `once:${Date.now()}`) {
     settleUndo();
-    undo = { before, expire, timer: window.setTimeout(settleUndo, UNDO_MS) };
-    $('#toast-t').textContent = text;
-    $('#toast').hidden = false;
+    undo = { before, expire, timer: window.setTimeout(settleUndo, UNDO_MS), key };
+    toast(text, true);
   },
   async attach(id, files) {
     const it = byId(app.doc, id);
@@ -394,6 +441,7 @@ function renderAll() {
     slider.value = String(ranged.len);
     $('#stay-out').textContent = `${unitText(ranged.len, ranged.unit)} · leave ${fmt(p.end)}`;
   }
+  syncLock();
   document.querySelectorAll('#filter .chip').forEach((b) => b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.f === filter)));
   $('#optional').setAttribute('aria-pressed', String(optional));
   const people = /** @type {HTMLInputElement} */ ($('#people'));
@@ -405,6 +453,21 @@ function renderAll() {
   $('#summary').innerHTML = empty || !loaded ? '' : summary();
   if (!empty && loaded) view.render();
   sheet.render();
+}
+
+/* ---------- Drag lock ---------- */
+
+const LOCKED = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+const UNLOCKED = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 7.6-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+/** Shows whether dragging is locked: the button, a class the views style handles by, and the length slider. */
+function syncLock() {
+  const btn = $('#lock'), on = app.locked;
+  btn.innerHTML = `${on ? LOCKED : UNLOCKED}<span>${on ? 'Locked' : 'Unlocked'}</span>`;
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Dragging dates is off, so scrolling never moves anything. Tap to unlock.' : 'Dragging dates is on. Tap to lock.';
+  document.body.classList.toggle('locked', on);
+  /** @type {HTMLInputElement} */ ($('#stay')).disabled = on;
 }
 
 /* ---------- Theme toggle ---------- */
@@ -460,6 +523,10 @@ $('#people').addEventListener('change', (e) => {
   if (n >= 1 && n <= 99 && n !== app.doc.people) app.change((doc) => { doc.people = n; });
   else renderAll();
 });
+$('#lock').addEventListener('click', () => {
+  app.locked = !app.locked;
+  renderAll();
+});
 $('#add').addEventListener('click', () => app.select(`add:item:${app.drill ?? ''}`));
 $('#summary').addEventListener('click', (e) => {
   const d = /** @type {HTMLElement} */ (e.target).closest('button')?.dataset;
@@ -475,11 +542,12 @@ $('#summary').addEventListener('click', (e) => {
 });
 $('#toast-undo').addEventListener('click', () => {
   if (!undo) return;
-  const { before } = undo;
+  const { before } = undo, text = $('#toast-t').textContent ?? '';
   clearTimeout(undo.timer);
   undo = null;
-  $('#toast').hidden = true;
-  app.change((doc) => { Object.assign(doc, before); });
+  restore(before);
+  toast(`Undid: ${text}`, false);
+  undoneTimer = window.setTimeout(() => { $('#toast').hidden = true; }, UNDONE_MS);
 });
 $('#empty').addEventListener('click', (e) => {
   const act = /** @type {HTMLElement} */ (e.target).closest('button')?.dataset.act;

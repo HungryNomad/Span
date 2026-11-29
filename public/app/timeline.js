@@ -177,6 +177,8 @@ export class Timeline {
     this.bars.addEventListener('contextmenu', (e) => { if (/** @type {HTMLElement} */ (e.target).closest('.bar')) e.preventDefault(); });
 
     this.bars.addEventListener('pointerdown', (e) => {
+      // Locked, bars and their handles don't drag, so a swipe always scrolls.
+      if (this.app.locked) return;
       const t = /** @type {HTMLElement} */ (e.target);
       const h = t.closest('.handle');
       if (h instanceof HTMLElement) return this.resize(e, h);

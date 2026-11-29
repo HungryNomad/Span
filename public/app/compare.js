@@ -57,7 +57,7 @@ export class Compare {
       if (!this.geo || !pivot) return;
       app.setLen(pivot.id, Math.round(this.geo.inv(e.clientX - this.plot.getBoundingClientRect().left)));
     };
-    this.plot.addEventListener('pointerdown', (e) => { scrub(e); drag(e, scrub); });
+    this.plot.addEventListener('pointerdown', (e) => { if (!this.app.locked) { scrub(e); drag(e, scrub); } });
     el.addEventListener('click', (e) => {
       const b = /** @type {HTMLElement} */ (e.target).closest('button');
       const pivot = pivotOf(app.doc);

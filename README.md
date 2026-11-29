@@ -16,6 +16,8 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 - **Open what's inside:** on desktop, the chevron expands in place (about three levels on screen); on a phone, it drills in, with a breadcrumb back.
 - **Links and pictures:** paste a Booking, Agoda or Airbnb (or any) link onto an item and it shows as a site chip that opens in a new tab. Paste, drop or choose a picture; it's shrunk in the browser (1200 px WebP plus a thumbnail) and kept in R2.
 - **Deciding how long to stay:** the first adjustable item with something after it is the one you're deciding on. Drag the end of its bar, use the slider, or tap a day in the fare strip. The compare panel shows each option's total and a chart by departure day.
+- **Drag lock:** the lock button next to **+ Add** starts locked on every visit, so swiping around a view never moves a date or an item. Unlock it to drag bubble ends, bars, ranks and the stay slider.
+- **Undo:** every change shows a toast saying what changed (like "Bangkok now Dec 29 – Jan 3"), with **Undo**. More of the same change while it shows (the rest of a drag, typing in one field) folds into one step.
 - Plans save automatically to D1. Round-1 plans upgrade in the browser when opened (no migration). The first visit creates a sample plan (90-day Vietnam visa from Oct 20 2026, rooms in Vietnam, Bangkok/Taipei options, made-up prices).
 
 ## Layout
@@ -29,6 +31,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `public/app/model.js` | Plan document (v2) and v1 upgrade, layout of nested and chained items, counting, cost math, coverage, sample plan (pure, unit-tested) |
 | `public/app/trip.js` | Forks, totals as if an option were picked, price ranges, where you sleep, flights, and the still-deciding sample (pure, unit-tested) |
 | `public/app/places.js` | Built-in city table, place names for items, the trip as stops (pure, unit-tested) |
+| `public/app/history.js` | Says what changed between two versions of a plan, for the Undo toast (pure, unit-tested) |
 | `public/app/lanes.js` | Lanes view (main); `calendar.js`, `routemap.js`, `cards.js`, `story.js` the other views; `timeline.js` + `compare.js` the Zoom view; styles for the new views in `public/views.css` |
 | `public/app/images.js` | Resizes pictures in the browser before upload |
 | `test/` | `node --test` unit tests for the model, trips and places |

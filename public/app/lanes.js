@@ -14,9 +14,8 @@
  *
  * A pinned "Beds" row on top answers where everyone sleeps each night, with
  * gaps and double bookings marked (one line per person when they split up).
- * In compact mode (the default) an open item's stays, moves and events
- * share a lane each instead of a row each, and rows with nothing in the
- * dates on screen fold away as you scroll.
+ * Every item inside an open row has a row of its own, and rows with nothing
+ * in the dates on screen fold away as you scroll.
  *
  * @module
  */
@@ -41,8 +40,8 @@ import { drag, esc } from './ui.js';
  * @typedef {{dep: number, h: number, lab: string, labAttrs: string, trk: string, tint?: string, lo: number, hi: number, cls?: string}} Row
  */
 
-/** Row height, height of one option line in a closed fork, and of one line in a shared lane. */
-const ROW = 36, LINE = 28, LANE = 30;
+/** Row height, and height of one option line in a closed fork. */
+const ROW = 36, LINE = 28;
 /** Most pixels per day when a plan first opens fitted (it fits however long the plan is). */
 const FIT_MAX = 24;
 /** Fewest pixels per day a plan opens at on a phone (narrower, the bubbles can't be read). */
@@ -146,8 +145,6 @@ export class Lanes {
     this.fitted = true;
     /** Whether Fit was pressed, so a phone fits the whole plan however small it gets. */
     this.pressedFit = false;
-    /** Compact rows: an open item's stays, moves and events share a lane each. */
-    this.compact = load('span-lanes-compact') !== '0';
     /** Fold away rows with nothing in the dates on screen. */
     this.fold = load('span-lanes-fold') !== '0';
     /** The selection last drawn, so a new one scrolls into view once. */
@@ -173,7 +170,7 @@ export class Lanes {
     this.hintSeen = load('span-lanes-hint') === '1';
     if (!this.hintSeen) store('span-lanes-hint', '1');
     el.innerHTML = `<div class="ln-lean"></div>
-<div class="tools ln-tools">${zoomControls()}<div class="seg ln-all"><button data-all="1">Expand all</button><button data-all="0">Collapse all</button><button data-compact title="Stays, moves and events share a lane each">Compact</button></div></div>
+<div class="tools ln-tools">${zoomControls()}<div class="seg ln-all"><button data-all="1">Expand all</button><button data-all="0">Collapse all</button></div></div>
 <p class="ln-hint"${this.hintSeen ? ' hidden' : ''}></p><div class="ln-scroll"></div><div class="ln-tip" role="status" hidden></div>`;
     this.lean = /** @type {HTMLElement} */ (el.querySelector('.ln-lean'));
     this.hint = /** @type {HTMLElement} */ (el.querySelector('.ln-hint'));
@@ -181,7 +178,6 @@ export class Lanes {
     this.slider = /** @type {HTMLInputElement} */ (el.querySelector('[data-zs]'));
     this.sc = /** @type {HTMLElement} */ (el.querySelector('.ln-scroll'));
     this.tip = /** @type {HTMLElement} */ (el.querySelector('.ln-tip'));
-    this.compactBtn = /** @type {HTMLElement} */ (el.querySelector('[data-compact]'));
     this.wire();
   }
 
@@ -191,7 +187,7 @@ export class Lanes {
     el.addEventListener('click', (e) => this.click(/** @type {HTMLElement} */ (e.target)));
     sc.addEventListener('pointerdown', (e) => {
       const t = /** @type {HTMLElement} */ (e.target), h = t.closest('.ln-h');
-      if (h instanceof HTMLElement && e.button === 0) this.edge(e, h);
+      if (h instanceof HTMLElement && e.button === 0 && !this.app.locked) this.edge(e, h);
       else if (t.closest('.ln-rsz') && e.button === 0) this.resize(e);
     });
     sc.addEventListener('dblclick', (e) => {
@@ -390,10 +386,9 @@ export class Lanes {
    */
   click(t) {
     if (t.closest('.ln-hint-x')) { this.hintSeen = true; this.hint.hidden = true; return; }
-    const b = /** @type {HTMLElement | null} */ (t.closest('[data-tg],[data-pick],[data-all],[data-p],[data-sel],[data-compact],[data-fold]'));
+    const b = /** @type {HTMLElement | null} */ (t.closest('[data-tg],[data-pick],[data-all],[data-p],[data-sel],[data-fold]'));
     if (!b || !this.open || this.justDragged) return;
     const { app } = this, d = b.dataset;
-    if (d.compact !== undefined) { this.compact = !this.compact; store('span-lanes-compact', this.compact ? '1' : '0'); this.render(); return; }
     if (d.fold !== undefined) { this.fold = !this.fold; store('span-lanes-fold', this.fold ? '1' : '0'); this.render(); return; }
     if (d.pick) { const id = d.pick; app.change((doc) => setRank(doc, id, 0)); return; }
     if (d.sel) { app.select(d.sel); return; }
@@ -417,7 +412,6 @@ export class Lanes {
       this.open = new Set(Array.isArray(saved) ? saved : doc.items.filter((it) => it.kind === 'group' && !it.parent).map((it) => it.id));
     }
     const open = this.open, at = layout(doc), cov = coverage(doc, at, optional), opts = { optional, filter, at };
-    const compact = this.compact;
     // Changes of place with nothing booked between, and the rows that hold their arriving stay.
     const miss = missingMoves(doc, at, optional).map((m) => ({ ...m, up: new Set(ancestors(doc, m.stay).map((a) => a.id)) }));
     /** Where an item sits. */
@@ -620,70 +614,14 @@ export class Lanes {
     /** A total just after the last chain drawn. */
     const totAfter = (/** @type {string} */ text, top = 10) => totAt(d0 + (chainEnd - 4) / ppd, text, top);
 
-    /**
-     * A shared lane: items drawn in time order, each on the first line it
-     * fits without touching the one before (by pixels, so short tags pack
-     * close at a low zoom). Returns the track HTML and its height.
-     * @param {Item[]} items
-     * @returns {{trk: string, h: number}}
-     */
-    const lane = (items) => {
-      /** @type {number[]} */
-      const ends = [];
-      let trk = '';
-      for (const k of [...items].sort((a, b) => P(a.id).start - P(b.id).start)) {
-        const p = P(k.id), kids = kidsOf(doc, k.id), pk = k.kind === 'group' ? kids[0] : k;
-        const hop = pk && isHop(pk), text = esc((hop ? pk : k).name);
-        const l = x(p.start) - (hop ? 13 : 0), r = hop ? x(P(pk.id).start) + flightW(pk, text) : x(p.end);
-        let i = ends.findIndex((e) => e + 4 <= l);
-        if (i < 0) { i = ends.length; ends.push(0); }
-        ends[i] = r;
-        const top = 6 + i * LANE;
-        if (k.kind === 'item' && kids.length && !isFork(doc, k)) {
-          // A closed place inside: its name, and a tap opens it as rows of its own.
-          trk += pill(p.start, p.end, k.color, `▸ ${esc(k.name)} · ${nightsTxt(k)}`, 'span', `data-tg="${esc(k.id)}" aria-label="Open ${esc(k.name)}"`, top);
-        } else trk += bubble(k, top, false, '');
-        if (k.note && hop && ppd >= TAG_PPD) trk += note(P(pk.id).start + flightW(pk, text) / ppd, esc(k.note), '', top + 4);
-      }
-      return { trk, h: Math.max(ROW, 6 + ends.length * LANE) };
-    };
-
     /** @type {Row[]} */
     const rows = [];
 
     /**
-     * Adds a parent's children: in compact mode, its stays, moves and
-     * events as a lane each (closed places among the stays), then rows for
-     * what stays a row of its own (fixed windows, trips to pick between,
-     * open places); otherwise a row each.
+     * Adds a parent's children, a row each.
      * @param {Item[]} kids @param {number} dep @param {Item | undefined} group @param {string} tint
      */
-    const visitKids = (kids, dep, group, tint) => {
-      if (!compact || group) { kids.forEach((k, i) => visit(k, dep, group, i, tint || k.color)); return; }
-      /** @type {Record<'stay' | 'move' | 'event', Item[]>} */
-      const lanes = { stay: [], move: [], event: [] };
-      /** @type {Item[]} */
-      const own = [];
-      for (const k of kids) {
-        const pk = k.kind === 'group' ? kidsOf(doc, k.id)[0] : k;
-        if (k.kind === 'window' || (k.kind === 'group' && isFork(doc, k)) || (kidsOf(doc, k.id).length && open.has(k.id))) own.push(k);
-        else if (pk && typeOf(pk) === 'event') lanes.event.push(k);
-        else if (pk && isHop(pk)) lanes.move.push(k);
-        else lanes.stay.push(k);
-      }
-      const names = { stay: 'Stays', move: 'Moves', event: 'Events' };
-      for (const key of /** @type {const} */ (['stay', 'move', 'event'])) {
-        const list = lanes[key];
-        if (!list.length) continue;
-        const { trk, h } = lane(list), ext = list.map(reach);
-        rows.push({
-          dep, h, trk, tint: dep ? tint : undefined, cls: 'lane',
-          lab: `<span class="ln-car none" aria-hidden="true"></span><span class="ln-n">${names[key]}</span><small>${list.length}</small>`, labAttrs: '',
-          lo: Math.min(...ext.map((e) => e[0])), hi: Math.max(...ext.map((e) => e[1])),
-        });
-      }
-      own.forEach((k) => visit(k, dep, undefined, 0, tint || k.color));
-    };
+    const visitKids = (kids, dep, group, tint) => { kids.forEach((k, i) => visit(k, dep, group, i, tint || k.color)); };
 
     /**
      * Adds an item's row (and its children's rows when open).
@@ -771,9 +709,8 @@ export class Lanes {
 
     this.lean.innerHTML = leanBar(this.app);
     this.slider.value = String(toSlider(ppd, min));
-    this.compactBtn.setAttribute('aria-pressed', String(compact));
     if (!this.hintSeen) {
-      this.hint.innerHTML = `<span>${narrow ? 'Pinch to zoom.' : 'Ctrl+scroll or pinch the trackpad to zoom.'} Beds shows where you sleep each night. Tap a name to open or close its row, a bubble to see or edit it, a number to make that option the pick. Drag a bubble's ends to change its dates.${miss.length ? ' <b class="ln-miss-k">!</b> marks a change of place with no transport.' : ''}</span><button class="ln-hint-x" aria-label="Hide this help">×</button>`;
+      this.hint.innerHTML = `<span>${narrow ? 'Pinch to zoom.' : 'Ctrl+scroll or pinch the trackpad to zoom.'} Beds shows where you sleep each night. Tap a name to open or close its row, a bubble to see or edit it, a number to make that option the pick. Unlock (the lock button up top) to drag a bubble's ends and change its dates.${miss.length ? ' <b class="ln-miss-k">!</b> marks a change of place with no transport.' : ''}</span><button class="ln-hint-x" aria-label="Hide this help">×</button>`;
     }
     /** One row's HTML. */
     const rowHtml = (/** @type {Row} */ r, /** @type {number} */ i) =>

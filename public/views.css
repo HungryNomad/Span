@@ -109,8 +109,6 @@
 .ln-bed.gap { background: color-mix(in srgb, var(--danger) 12%, transparent); border: 1.5px dashed var(--danger); color: var(--danger); }
 .ln-bed.dbl { background: color-mix(in srgb, var(--c-orange) 18%, transparent); border: 1.5px solid var(--c-orange); color: var(--c-orange); }
 .ln-bed:not([data-sel]) { cursor: default; }
-/* A shared lane of stays, moves or events. */
-.ln-row.lane .ln-n { color: var(--ink-2); font-weight: 500; }
 /* An event that lasts days, as a mark under a closed chain. */
 .ln-evb { position: absolute; height: 5px; border: 0; padding: 0; border-radius: 3px; background: var(--c-purple); cursor: pointer; }
 .ln-evb::before { content: ''; position: absolute; inset: -6px 0; }

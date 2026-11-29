@@ -17,16 +17,17 @@
  * @property {Set<string>} open Items expanded in place (desktop).
  * @property {string | null} drill Item the timeline is drilled into, or null for the whole plan.
  * @property {boolean} narrow Phone-sized layout: children open by drilling in.
+ * @property {boolean} locked Dates and items can't be dragged (so scrolling never moves them); starts locked on every visit.
  * @property {'lanes' | 'calendar' | 'map' | 'cards' | 'story' | 'zoom'} view Which view is showing.
  * @property {string | null} planId Id of the open plan, or null when offline.
  * @property {string} planName Name of the open plan.
- * @property {(fn: (doc: import('./model.js').PlanDoc) => void) => void} change Mutates the plan, re-renders and schedules a save.
+ * @property {(fn: (doc: import('./model.js').PlanDoc) => void) => void} change Mutates the plan, re-renders, schedules a save, and shows a toast saying what changed with an Undo.
  * @property {(sel: string | null) => void} select Opens the sheet for something, or closes it.
  * @property {(id: string, len: number) => void} setLen Resizes an item (clamped to its range).
  * @property {(id: string) => void} toggle Expands or collapses an item in place.
  * @property {(id: string | null) => void} drillTo Focuses the timeline on an item (null = whole plan).
  * @property {(id: string, files: Iterable<Blob>) => Promise<void>} attach Adds pictures to an item.
- * @property {(text: string, before: import('./model.js').PlanDoc, expire?: () => void) => void} undoable Shows an Undo toast that puts the plan back as `before`; `expire` runs once it can no longer be undone.
+ * @property {(text: string, before: import('./model.js').PlanDoc, expire?: () => void, key?: string) => void} undoable Shows an Undo toast that puts the plan back as `before`; `expire` runs once it can no longer be undone, and later changes with the same `key` fold into this one.
  */
 
 /**
