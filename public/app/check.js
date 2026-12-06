@@ -10,7 +10,7 @@
  */
 import * as api from './api.js';
 import { byId, MAX_LINKS, normalize } from './model.js';
-import { bookmarklet, decodeImport, fromLink, KINDS, normCheck } from './staycheck.js';
+import { bookmarklet, decodeImport, fromLink, KINDS, MAP_LABELS, mapSrc, normCheck, travelText } from './staycheck.js';
 import { $, esc } from './ui.js';
 
 /** @typedef {import('./staycheck.js').StayCheck} StayCheck */
@@ -164,20 +164,68 @@ function radar(at, nearby) {
     ${dots}<circle r="7" class="home"/></svg>`;
 }
 
+/** Where a gym price came from, in words. */
+const PASS_FROM = { review: 'a Google review', website: "the gym's website", google: "Google's info" };
+
 /**
- * Gyms, groceries and restaurants within walking distance.
+ * A gym's pass prices with where they came from, or '' when none were found.
+ * @param {import('./staycheck.js').GymPass | undefined} pass
+ * @returns {string}
+ */
+function passView(pass) {
+  if (!pass) return '';
+  const price = [pass.day && `Day pass ${esc(pass.day)}`, pass.week && `week pass ${esc(pass.week)}`].filter(Boolean).join(' · ');
+  const when = pass.when ? ` from ${esc(pass.when)}` : '';
+  return `<p class="ck-pass"><b>${price}</b> <span class="ck-meta">unverified, from ${PASS_FROM[pass.source]}${when}${pass.quote ? `: “${esc(pass.quote)}”` : ''}</span></p>`;
+}
+
+/**
+ * One gym: a row that opens to its pass prices and Google photos.
+ * @param {any} p
+ * @param {string} label Its pin on the map.
+ * @returns {string}
+ */
+function gymRow(p, label) {
+  const photos = (p.photos ?? []).map((/** @type {any} */ ph) => `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`).join('');
+  const head = `<span class="ck-pin">${label}</span> ${esc(p.name)} <span class="ck-meta">${travelText(p)} · ${stars(p.rating, p.count)}${p.pass ? ' · pass price' : ''}</span>`;
+  if (!photos && !p.pass) return `<li class="ck-gym">${head} ${out(p.url, '↗')}</li>`;
+  return `<li class="ck-gym"><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-photos">${photos}</div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
+}
+
+/**
+ * Gyms, groceries and restaurants nearby, on a Google map with matching pins.
+ * Falls back to the plain radar drawing when the map image can't load.
  * @param {View} v
  * @returns {string}
  */
 function nearbyView(v) {
   if (!v.nearby || !v.location) return '';
   const lists = KINDS.map(([k, head]) => {
-    const rows = (v.nearby?.[k] ?? []).map((p) => `<li>${out(p.url, esc(p.name))} <span class="ck-meta">${p.minutes} min · ${stars(p.rating, p.count)}</span></li>`).join('');
-    return `<div><h3><span class="ck-dot" style="background:${KIND_COLOR[/** @type {'gym'} */ (k)]}"></span>${head}</h3>${rows ? `<ol>${rows}</ol>` : '<p class="sh-note">None found nearby.</p>'}</div>`;
+    const labels = MAP_LABELS[k];
+    const rows = (v.nearby?.[k] ?? []).map((p, i) => (k === 'gym' ? gymRow(p, labels[i] ?? '') : `<li><span class="ck-pin">${labels[i] ?? ''}</span> ${out(p.url, esc(p.name))} <span class="ck-meta">${k === 'food' ? `${p.minutes} min walk` : travelText(p)} · ${stars(p.rating, p.count)}</span></li>`)).join('');
+    return `<div class="ck-kind ck-${k}"><h3><span class="ck-dot" style="background:${KIND_COLOR[/** @type {'gym'} */ (k)]}"></span>${head}</h3>${rows ? `<ol>${rows}</ol>` : '<p class="sh-note">None found nearby.</p>'}</div>`;
   }).join('');
   const where = v.location.source === 'listing' ? ' The map spot is the listing\'s own, which can be a few hundred metres off.' : '';
-  return `<section class="ck-card"><h2>Nearby</h2><div class="ck-near">${radar(v.location, v.nearby)}<div class="ck-lists">${lists}</div></div>
-    <p class="sh-note">Walking times are rough: straight line plus a third.${where}</p></section>`;
+  const routed = KINDS.some(([k]) => (v.nearby?.[k] ?? []).some((p) => p.walk));
+  const gyms = v.nearby.gym ?? [];
+  const photoNote = v.saved && gyms.length && !gyms.some((p) => p.photos) ? ' Run the check again to see gym photos.' : '';
+  return `<section class="ck-card"><h2>Nearby</h2><div class="ck-near">
+      <div class="ck-mapbox"><img class="ck-map" src="${esc(mapSrc(v.location, v.nearby))}" alt="Map of the stay (S) and the places nearby" width="640" height="400"><template>${radar(v.location, v.nearby)}</template></div>
+      <div class="ck-lists">${lists}</div></div>
+    <p class="sh-note">${routed ? 'Gym and grocery times follow Google\'s walking and driving routes (driving without traffic); restaurant times are rough, straight line plus a third.' : 'Walking times are rough: straight line plus a third.'}${where}${photoNote}</p></section>`;
+}
+
+/**
+ * Starts loading every gym photo now, so opening a gym shows them at once,
+ * and swaps a map that fails to load for the radar drawing.
+ */
+function afterRender() {
+  for (const img of /** @type {NodeListOf<HTMLImageElement>} */ (document.querySelectorAll('.ck-photos img'))) new Image().src = img.src;
+  const map = /** @type {HTMLImageElement | null} */ (document.querySelector('.ck-map'));
+  map?.addEventListener('error', () => {
+    const box = map.parentElement, tpl = box?.querySelector('template');
+    if (box && tpl) box.replaceChildren(tpl.content.cloneNode(true));
+  }, { once: true });
 }
 
 /** Draws the answer (or saved check). */
@@ -192,6 +240,7 @@ function render() {
     <section class="ck-card"><h2>${esc(v.name || 'This stay')}</h2>${v.saved ? `<p class="sh-note">Saved check from ${esc(v.saved)}. Run it again for fresh reviews.</p>` : ''}${matchView(v)}</section>
     ${v.summary ? `<section class="ck-card"><h2>Reviews</h2>${summaryView(v.summary)}</section>` : ''}
     ${nearbyView(v)}${reviews}`;
+  afterRender();
   $('#ck-save').hidden = !!v.saved;
 }
 
