@@ -1,0 +1,328 @@
+// @ts-check
+/**
+ * The stay checker page (`/check`): takes a listing (from the bookmarklet,
+ * a link, or pasted text), asks the Worker to match it on Google, sum up its
+ * recent reviews and list what's nearby, and saves the result onto a stay in
+ * a plan. Opened as `/check?plan=<id>&item=<id>` it starts from that stay
+ * (and shows its saved check, if any).
+ *
+ * @module
+ */
+import * as api from './api.js';
+import { byId, MAX_LINKS, normalize } from './model.js';
+import { bookmarklet, decodeImport, fromLink, KINDS, normCheck } from './staycheck.js';
+import { $, esc } from './ui.js';
+
+/** @typedef {import('./staycheck.js').StayCheck} StayCheck */
+/** @typedef {import('./staycheck.js').NearPlace} NearPlace */
+
+/**
+ * What the page shows: the checker's answer, or a saved check shaped the same way.
+ * @typedef {object} View
+ * @property {string} name
+ * @property {string} [url]
+ * @property {number} months
+ * @property {{lat: number, lng: number, source?: string} | null} [location]
+ * @property {any} [google] The matched Google place (`name`, `rating`, `count`, `url`, maybe `address`, `reviews`).
+ * @property {any[]} [candidates] Other Google places it could be.
+ * @property {import('./staycheck.js').Summary | null} [summary]
+ * @property {Record<string, any[]> | null} [nearby]
+ * @property {string[]} [notes]
+ * @property {string} [saved] Day it was saved, for a saved check.
+ */
+
+/** Dot colors for the nearby kinds. */
+const KIND_COLOR = { gym: 'var(--c-blue)', grocery: 'var(--c-green)', food: 'var(--c-orange)' };
+/** Severity words. */
+const SEV = { high: 'Serious', medium: 'Worth knowing', low: 'Minor' };
+
+const form = /** @type {HTMLFormElement} */ ($('#ck-form'));
+const field = (/** @type {string} */ name) => /** @type {HTMLInputElement} */ (form.elements.namedItem(name));
+const query = new URLSearchParams(location.search);
+
+/** Extra listing data the form doesn't show (from the bookmarklet). */
+let extra = /** @type {{ld?: string, lat?: number, lng?: number}} */ ({});
+/** The last answer shown. */
+let view = /** @type {View | null} */ (null);
+
+/**
+ * The form as checker input.
+ * @param {string | null} [placeId] A Google place picked by hand (`null` = not on Google).
+ * @returns {object}
+ */
+function input(placeId) {
+  return {
+    url: field('url').value.trim() || undefined,
+    name: field('name').value.trim() || undefined,
+    area: field('area').value.trim() || undefined,
+    text: field('text').value.trim() || undefined,
+    months: Number(field('months').value),
+    ...extra,
+    ...(placeId !== undefined && { placeId }),
+  };
+}
+
+/**
+ * Fills the name (and area) from a listing link, unless already typed.
+ * @param {string} url
+ */
+function guessFrom(url) {
+  const g = fromLink(url);
+  if (g.name && !field('name').value) field('name').value = g.name;
+  if (g.area && !field('area').value) field('area').value = g.area;
+}
+
+/**
+ * Runs the checker and shows the answer.
+ * @param {string | null} [placeId] A Google place picked by hand.
+ */
+async function run(placeId) {
+  const btn = /** @type {HTMLButtonElement} */ ($('#ck-run'));
+  btn.disabled = true;
+  guessFrom(field('url').value);
+  $('#ck-out').innerHTML = '<p class="ck-busy">Checking… reading reviews can take up to a minute.</p>';
+  try {
+    const res = await api.checkStay(input(placeId));
+    // Picking a different Google place keeps the list to pick from.
+    if (placeId !== undefined && view?.candidates) res.candidates = view.candidates;
+    view = { ...res, url: field('url').value.trim() || undefined, months: Number(field('months').value) };
+    if (!field('name').value && res.name) field('name').value = res.name;
+    render();
+  } catch (e) {
+    $('#ck-out').innerHTML = `<p class="warn gap">The check didn't run: ${esc(/** @type {Error} */ (e).message)}</p>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/**
+ * Stars and count, like "4.6★ (312)".
+ * @param {number | null | undefined} rating
+ * @param {number} [count]
+ * @returns {string}
+ */
+const stars = (rating, count) => (rating ? `${rating.toFixed(1)}★${count ? ` (${count})` : ''}` : 'no rating');
+
+/**
+ * A link that opens in a new tab, or plain text when there's no address.
+ * @param {string | undefined} url
+ * @param {string} text Already escaped.
+ * @returns {string}
+ */
+const out = (url, text) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text);
+
+/**
+ * Which Google place this is, with the others to pick from when unsure.
+ * @param {View} v
+ * @returns {string}
+ */
+function matchView(v) {
+  const g = v.google, others = (v.candidates ?? []).filter((c) => c.id !== g?.id);
+  const line = g
+    ? `<p>On Google: ${out(g.url, `<b>${esc(g.name)}</b> ↗`)} · ${stars(g.rating, g.count)}${g.address ? ` · ${esc(g.address)}` : ''}${g.away !== undefined ? ` · ${g.away < 1000 ? `${g.away} m` : `${(g.away / 1000).toFixed(1)} km`} from the listing's map spot` : ''}</p>`
+    : `<p>${v.saved ? 'Not matched on Google.' : 'No sure match on Google.'}${others.length ? ' Is it one of these?' : ''}</p>`;
+  const pick = !v.saved && others.length
+    ? `<ul class="ck-cands">${others.map((c) => `<li><button class="btn" data-place="${esc(c.id)}">Use this</button> <b>${esc(c.name)}</b> · ${stars(c.rating, c.count)} · ${esc(c.address)}</li>`).join('')}${g ? '<li><button class="btn" data-place="">Not on Google</button></li>' : ''}</ul>`
+    : '';
+  return line + pick;
+}
+
+/**
+ * The review summary: verdict, issues by severity, what guests like.
+ * @param {import('./staycheck.js').Summary} s
+ * @returns {string}
+ */
+function summaryView(s) {
+  const issues = s.issues.map((i) => `<li class="ck-issue sev-${esc(i.severity)}"><div><span class="ck-sev">${SEV[i.severity] ?? ''}</span> <b>${esc(i.topic)}</b>${i.mentions ? ` · ${i.mentions} mention${i.mentions === 1 ? '' : 's'}` : ''}${i.latest ? ` · latest ${esc(i.latest)}` : ''}</div><div>${esc(i.detail)}</div>${i.quote ? `<q>${esc(i.quote)}</q>` : ''}</li>`).join('');
+  return `<p class="ck-verdict">${esc(s.verdict)}</p>
+    <p class="sh-note">Based on ${s.used} review${s.used === 1 ? '' : 's'}${s.window ? ` from ${esc(s.window)}` : ''}, ${s.recent} of them recent.</p>
+    ${issues ? `<h3>Possible issues</h3><ul class="ck-issues">${issues}</ul>` : '<p>No recurring problems in the reviews.</p>'}
+    ${s.positives.length ? `<h3>Guests like</h3><ul class="ck-likes">${s.positives.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
+}
+
+/**
+ * A small map of what's nearby: the stay in the middle, rings every five
+ * minutes' walk, a dot per place (positions are straight-line, not streets).
+ * @param {{lat: number, lng: number}} at
+ * @param {Record<string, any[]>} nearby
+ * @returns {string} SVG.
+ */
+function radar(at, nearby) {
+  const R = 130, perMin = 80 / 1.3, all = KINDS.flatMap(([k]) => (nearby[k] ?? []).map((p) => ({ k, p })));
+  const xy = (/** @type {{lat: number, lng: number}} */ p) => [
+    (p.lng - at.lng) * Math.cos(at.lat * Math.PI / 180) * 111_320, (p.lat - at.lat) * 110_540,
+  ];
+  const far = Math.max(5 * perMin, ...all.map(({ p }) => Math.hypot(...xy(p.location ?? p))));
+  const rings = [5, 10, 15, 20, 30].filter((m) => m * perMin <= far * 1.05);
+  const scale = R / far;
+  const dots = all.map(({ k, p }) => {
+    const [x, y] = xy(p.location ?? p);
+    return `<circle cx="${(x * scale).toFixed(1)}" cy="${(-y * scale).toFixed(1)}" r="5" fill="${KIND_COLOR[/** @type {'gym'} */ (k)]}"><title>${esc(p.name)} · ${p.minutes} min</title></circle>`;
+  }).join('');
+  return `<svg class="ck-radar" viewBox="-150 -150 300 300" role="img" aria-label="Map of places nearby">
+    ${rings.map((m) => `<circle r="${(m * perMin * scale).toFixed(1)}" class="ring"/><text x="3" y="${(-m * perMin * scale + 11).toFixed(1)}" class="ringt">${m} min</text>`).join('')}
+    ${dots}<circle r="7" class="home"/></svg>`;
+}
+
+/**
+ * Gyms, groceries and restaurants within walking distance.
+ * @param {View} v
+ * @returns {string}
+ */
+function nearbyView(v) {
+  if (!v.nearby || !v.location) return '';
+  const lists = KINDS.map(([k, head]) => {
+    const rows = (v.nearby?.[k] ?? []).map((p) => `<li>${out(p.url, esc(p.name))} <span class="ck-meta">${p.minutes} min · ${stars(p.rating, p.count)}</span></li>`).join('');
+    return `<div><h3><span class="ck-dot" style="background:${KIND_COLOR[/** @type {'gym'} */ (k)]}"></span>${head}</h3>${rows ? `<ol>${rows}</ol>` : '<p class="sh-note">None found nearby.</p>'}</div>`;
+  }).join('');
+  const where = v.location.source === 'listing' ? ' The map spot is the listing\'s own, which can be a few hundred metres off.' : '';
+  return `<section class="ck-card"><h2>Nearby</h2><div class="ck-near">${radar(v.location, v.nearby)}<div class="ck-lists">${lists}</div></div>
+    <p class="sh-note">Walking times are rough: straight line plus a third.${where}</p></section>`;
+}
+
+/** Draws the answer (or saved check). */
+function render() {
+  const v = view;
+  if (!v) return;
+  const notes = (v.notes ?? []).map((n) => `<p class="warn ovl">${esc(n)}</p>`).join('');
+  const reviews = v.google?.reviews?.length
+    ? `<details class="ck-card"><summary>Google's ${v.google.reviews.length} newest reviews</summary><ul class="ck-revs">${v.google.reviews.map((/** @type {any} */ r) => `<li><span class="ck-meta">${esc(r.when.slice(0, 10))} · ${r.rating}★</span> ${esc(r.text)}</li>`).join('')}</ul></details>`
+    : '';
+  $('#ck-out').innerHTML = `${notes}
+    <section class="ck-card"><h2>${esc(v.name || 'This stay')}</h2>${v.saved ? `<p class="sh-note">Saved check from ${esc(v.saved)}. Run it again for fresh reviews.</p>` : ''}${matchView(v)}</section>
+    ${v.summary ? `<section class="ck-card"><h2>Reviews</h2>${summaryView(v.summary)}</section>` : ''}
+    ${nearbyView(v)}${reviews}`;
+  $('#ck-save').hidden = !!v.saved;
+}
+
+/**
+ * The answer shown, as a check to save on a stay.
+ * @returns {StayCheck | undefined}
+ */
+function toCheck() {
+  if (!view) return undefined;
+  const g = view.google, d = new Date();
+  return normCheck({
+    at: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+    name: view.name, url: view.url, months: view.months, location: view.location, summary: view.summary, nearby: view.nearby,
+    ...(g && { google: { id: g.id, name: g.name, rating: g.rating, count: g.count, url: g.url } }),
+  });
+}
+
+/**
+ * A saved check as a view.
+ * @param {StayCheck} c
+ * @returns {View}
+ */
+const fromCheck = (c) => ({ ...c, saved: c.at, nearby: c.nearby ?? null, summary: c.summary ?? null });
+
+/** Plans for the save picker, and the open one's stays. */
+let plans = /** @type {import('./api.js').PlanRecord[]} */ ([]);
+
+/**
+ * Fills the stay picker for a plan.
+ * @param {string} planId
+ * @param {string | null} [itemId] Stay to select.
+ * @returns {Promise<import('./model.js').PlanDoc>}
+ */
+async function loadStays(planId, itemId) {
+  const doc = normalize((await api.getPlan(planId)).body);
+  const stays = doc.items.filter((it) => it.kind === 'item' && it.type === 'stay');
+  $('#ck-item').innerHTML = stays.length
+    ? stays.map((it) => `<option value="${esc(it.id)}"${it.id === itemId ? ' selected' : ''}>${esc(it.name)}${it.check ? ' (checked)' : ''}</option>`).join('')
+    : '<option value="">No stays in this plan</option>';
+  return doc;
+}
+
+/** Saves the answer onto the chosen stay, and tells an open Span tab. */
+async function save() {
+  const planId = /** @type {HTMLSelectElement} */ ($('#ck-plan')).value, itemId = /** @type {HTMLSelectElement} */ ($('#ck-item')).value;
+  const msg = $('#ck-save-msg'), check = toCheck();
+  if (!planId || !itemId || !check) { msg.textContent = 'Pick a plan and a stay first.'; return; }
+  try {
+    const doc = normalize((await api.getPlan(planId)).body), it = byId(doc, itemId);
+    if (!it) throw new Error('that stay is gone');
+    it.check = check;
+    if (check.url && !it.links.includes(check.url) && it.links.length < MAX_LINKS) it.links.push(check.url);
+    await api.updatePlan(planId, { body: doc });
+    new BroadcastChannel('span').postMessage({ plan: planId, item: itemId });
+    msg.textContent = `Saved on ${it.name}.`;
+  } catch (e) {
+    msg.textContent = `Not saved: ${/** @type {Error} */ (e).message}`;
+  }
+}
+
+/** Sets up the save picker, starting from the stay in the address if any. */
+async function setupSave() {
+  const planId = query.get('plan'), itemId = query.get('item');
+  try {
+    plans = await api.listPlans();
+  } catch { return; }
+  const pick = plans.find((p) => p.id === planId) ? planId : plans[0]?.id;
+  $('#ck-plan').innerHTML = plans.map((p) => `<option value="${esc(p.id)}"${p.id === pick ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  if (!pick) return;
+  const doc = await loadStays(pick, itemId);
+  const it = itemId ? byId(doc, itemId) : undefined;
+  if (!it) return;
+  // Start from the stay: its listing link and name, and its saved check.
+  const listing = it.links.find((u) => fromLink(u).site) ?? '';
+  if (!field('url').value) field('url').value = it.check?.url ?? listing;
+  if (!field('name').value) field('name').value = it.check?.name || it.name;
+  if (field('url').value) guessFrom(field('url').value);
+  if (it.check && !view) {
+    view = fromCheck(it.check);
+    render();
+  }
+}
+
+/** Takes in what the bookmarklet sent, then runs the check. */
+async function takeImport() {
+  const m = /^#import=([\w-]+)$/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const d = await decodeImport(m[1]);
+    for (const k of /** @type {const} */ (['url', 'name', 'text'])) if (typeof d[k] === 'string') field(k).value = d[k];
+    extra = {
+      ...(typeof d.ld === 'string' && d.ld && { ld: d.ld }),
+      ...(Number.isFinite(d.lat) && Number.isFinite(d.lng) && { lat: d.lat, lng: d.lng }),
+    };
+    guessFrom(field('url').value);
+    const src = $('#ck-src');
+    src.hidden = false;
+    src.textContent = `Read from the listing page: ${Math.round((d.text?.length ?? 0) / 1000)}k characters of text${extra.lat !== undefined ? ', with its map spot' : ', no map spot'}.`;
+    await run();
+    return true;
+  } catch (e) {
+    $('#ck-out').innerHTML = `<p class="warn gap">Couldn't read what the bookmark sent (${esc(/** @type {Error} */ (e).message)}). Try it again on the listing page.</p>`;
+    return true;
+  }
+}
+
+form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+field('url').addEventListener('change', () => {
+  // A new listing: forget what the bookmarklet read from the old one.
+  extra = {};
+  $('#ck-src').hidden = true;
+  guessFrom(field('url').value);
+});
+$('#ck-out').addEventListener('click', (e) => {
+  const b = /** @type {HTMLElement} */ (e.target).closest('[data-place]');
+  if (b) run(/** @type {HTMLElement} */ (b).dataset.place || null);
+});
+$('#ck-plan').addEventListener('change', (e) => loadStays(/** @type {HTMLSelectElement} */ (e.target).value));
+$('#ck-save-btn').addEventListener('click', save);
+
+const code = bookmarklet(location.origin);
+$('#ck-bm-link').setAttribute('href', code);
+$('#ck-bm-link').addEventListener('click', (e) => { e.preventDefault(); $('#ck-bm-msg').textContent = 'Drag it to your bookmarks bar instead of clicking it here.'; });
+$('#ck-bm-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(code);
+    $('#ck-bm-msg').textContent = 'Copied.';
+  } catch {
+    $('#ck-bm-msg').textContent = 'Couldn\'t copy. Long-press Span import and copy its link instead.';
+  }
+});
+
+await Promise.allSettled([setupSave(), takeImport()]);

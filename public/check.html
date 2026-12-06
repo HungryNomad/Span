@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ECF1F0">
+  <title>Stay check · Span</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/views.css">
+  <link rel="stylesheet" href="/check.css">
+  <script>
+    try { const t = localStorage.getItem('span-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <script type="module" src="/app/check.js"></script>
+</head>
+<body>
+  <div class="wrap ck">
+    <header class="top">
+      <h1><a href="/" class="home">Span</a></h1>
+      <span class="ck-crumb">Stay check</span>
+      <a class="btn" id="ck-back" href="/">Back to plans</a>
+    </header>
+
+    <section class="ck-card">
+      <form id="ck-form" class="ck-form">
+        <label class="ck-wide">Listing link <input name="url" type="url" inputmode="url" placeholder="Paste an Airbnb, Booking.com or Agoda link"></label>
+        <label>Name <input name="name" placeholder="Read from the link or page"></label>
+        <label>Address or area <input name="area" placeholder="Helps when the listing hides it"></label>
+        <details class="ck-wide" id="ck-paste">
+          <summary>Or paste the listing's text</summary>
+          <textarea name="text" rows="6" placeholder="On the listing, open all reviews, select everything, copy, and paste it here"></textarea>
+        </details>
+        <label>Recent means
+          <select name="months">
+            <option value="3">the last 3 months</option>
+            <option value="6" selected>the last 6 months</option>
+            <option value="12">the last 12 months</option>
+          </select>
+        </label>
+        <div class="ck-go"><button class="btn primary" type="submit" id="ck-run">Check this stay</button></div>
+        <p class="ck-src ck-wide" id="ck-src" hidden></p>
+      </form>
+      <details class="ck-bm" id="ck-bm">
+        <summary>Import straight from a listing page</summary>
+        <p>Airbnb, Booking.com and Agoda don't let servers read their pages, so this bookmark reads the page in your own browser and sends it here.</p>
+        <p><a class="btn" id="ck-bm-link" href="#">Span import</a> <button class="btn" id="ck-bm-copy" type="button">Copy the code</button> <span class="status" id="ck-bm-msg" role="status"></span></p>
+        <ol>
+          <li><b>Desktop:</b> drag <b>Span import</b> onto your bookmarks bar.</li>
+          <li><b>Phone:</b> copy the code, bookmark any page, edit that bookmark, and paste the code as its address. On Android Chrome, run it by typing its name in the address bar.</li>
+          <li>On a listing, open <b>Show all reviews</b> and scroll a little, so more reviews are on the page, then tap the bookmark. If Span asks you to sign in first, tap it again afterwards.</li>
+        </ol>
+      </details>
+    </section>
+
+    <div id="ck-out" aria-live="polite"></div>
+
+    <section class="ck-card" id="ck-save" hidden>
+      <h2>Save onto a stay</h2>
+      <div class="ck-form">
+        <label>Plan <select id="ck-plan"></select></label>
+        <label>Stay <select id="ck-item"></select></label>
+        <div class="ck-go"><button class="btn primary" id="ck-save-btn" type="button">Save to this stay</button></div>
+        <p class="status ck-wide" id="ck-save-msg" role="status"></p>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

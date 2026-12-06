@@ -7,6 +7,7 @@
  *
  * @module
  */
+import { normCheck } from './staycheck.js';
 
 /** @typedef {'night' | 'day' | 'hour'} Unit */
 /** @typedef {'fixed' | 'per' | 'date'} CostType */
@@ -67,6 +68,7 @@
  * @property {string} [who] The one person this item is for (a name); unset means everyone. Children inherit it.
  * @property {string[]} links Listing pages (http/https).
  * @property {string[]} images Ids of pictures stored through `/api/images`.
+ * @property {import('./staycheck.js').StayCheck} [check] The last stay check saved on it (reviews, issues, what's nearby).
  */
 
 /**
@@ -1041,6 +1043,8 @@ export function normalize(raw) {
     if (kind === 'item' && Object.hasOwn(TYPES, r.type)) it.type = r.type;
     if (kind === 'item' && Object.hasOwn(MODES, r.mode)) it.mode = r.mode;
     if (Array.isArray(r.links)) it.links = [...new Set(r.links.filter(isLink))].slice(0, MAX_LINKS);
+    const check = kind === 'item' ? normCheck(r.check) : undefined;
+    if (check) it.check = check;
     if (Array.isArray(r.images)) it.images = [...new Set(r.images.filter((/** @type {unknown} */ s) => typeof s === 'string' && IMAGE_ID.test(s)))].slice(0, MAX_IMAGES);
     items.push(it);
   }

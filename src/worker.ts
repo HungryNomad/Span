@@ -1,10 +1,13 @@
 /**
- * Span Worker: JSON API under `/api/*`, plus item pictures in R2. Everything else is served from
+ * Span Worker: JSON API under `/api/*`, item pictures in R2, and the stay
+ * checker (`src/staycheck.ts`). Everything else is served from
  * `public/` by the assets binding (see `wrangler.jsonc`), so this code only
  * runs for API requests.
  *
  * @module
  */
+
+import { checkStay } from "./staycheck";
 
 /** Summary row returned by `GET /api/plans`. */
 interface PlanSummary {
@@ -277,6 +280,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["POST", /^\/api\/images$/, uploadImage],
   ["GET", /^\/api\/images\/([0-9a-f-]{36})(\/thumb)?$/, getImage],
   ["DELETE", /^\/api\/images\/([0-9a-f-]{36})$/, deleteImage],
+  ["POST", /^\/api\/check$/, checkStay],
 ];
 
 export default {

@@ -18,6 +18,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 - **Deciding how long to stay:** the first adjustable item with something after it is the one you're deciding on. Drag the end of its bar, use the slider, or tap a day in the fare strip. The compare panel shows each option's total and a chart by departure day.
 - **Drag lock:** the lock button next to **+ Add** starts locked on every visit, so swiping around a view never moves a date or an item. Unlock it to drag bubble ends, bars, ranks and the stay slider.
 - **Undo:** every change shows a toast saying what changed (like "Bangkok now Dec 29 – Jan 3"), with **Undo**. More of the same change while it shows (the rest of a drag, typing in one field) folds into one step.
+- **Stay check** (`/check`, also in the plan menu and on every stay's sheet): give it an Airbnb, Booking.com or Agoda listing and it finds the property on Google, sums up the recent reviews (last 3, 6 or 12 months) with the likely problems, and lists gyms, grocery stores and restaurants with rough walking times. Those sites block servers, so the page offers a **Span import** bookmark that reads the listing in your own browser (open "Show all reviews" first); a Booking or Agoda link alone also works, since its address carries the name, and so does pasting the page's text. **Save to this stay** keeps the result on a stay, where its sheet shows the verdict, the issues and the nearest of each.
 - Plans save automatically to D1. Round-1 plans upgrade in the browser when opened (no migration). The first visit creates a sample plan (90-day Vietnam visa from Oct 20 2026, rooms in Vietnam, Bangkok/Taipei options, made-up prices).
 
 ## Layout
@@ -34,6 +35,8 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `public/app/history.js` | Says what changed between two versions of a plan, for the Undo toast (pure, unit-tested) |
 | `public/app/lanes.js` | Lanes view (main); `calendar.js`, `routemap.js`, `cards.js`, `story.js` the other views; `timeline.js` + `compare.js` the Zoom view; styles for the new views in `public/views.css` |
 | `public/app/images.js` | Resizes pictures in the browser before upload |
+| `public/check.html`, `public/app/check.js` | The stay checker page; `public/app/staycheck.js` holds its bookmarklet, link parsing and the saved check (pure, unit-tested) |
+| `src/staycheck.ts` | `POST /api/check`: Google Places match, Fireworks review summary, nearby places |
 | `test/` | `node --test` unit tests for the model, trips and places |
 | `docs/mockups.html` | The UI directions (mockups) |
 
@@ -50,6 +53,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `POST /api/images` | Store a picture: multipart `full` (≤1.5 MB) and `thumb` (≤200 KB), WebP, JPEG or PNG only; returns `{ id }` |
 | `GET /api/images/:id[/thumb]` | The picture or its thumbnail |
 | `DELETE /api/images/:id` | Delete a picture |
+| `POST /api/check` | Stay check from `{ url?, name?, area?, text?, ld?, lat?, lng?, placeId?, months? }`; returns `{ name, location, google, candidates, summary, nearby, notes }`. A missing secret or failed step becomes a note, and the rest still runs |
 
 ## Local development
 
@@ -86,6 +90,15 @@ Cloudflare dashboard → Workers & Pages → `span` → Settings → Builds → 
 - Deploy command: `npm run deploy`
 
 Every push to `main` then migrates D1 and deploys. If the migration step fails with a permission error, give the build's API token D1 edit access.
+
+## Stay check secrets
+
+Workers & Pages → `span` → Settings → Variables and Secrets → Add (type **Secret**):
+
+- `GOOGLE_MAPS_API_KEY`: a Google Cloud key with **Places API (New)** enabled (restrict the key to that API). Each check makes one Text Search with reviews (Enterprise + Atmosphere SKU) and three Nearby Searches (Enterprise SKU); each SKU has 1,000 free calls a month.
+- `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
+
+Without them the page still runs and says which one is missing. For local development put them in `.dev.vars`.
 
 ## Keep it private with Cloudflare Access
 

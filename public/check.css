@@ -1,0 +1,53 @@
+/* Stay check page (/check): an input card, then cards for the Google match,
+   the review summary, and what's nearby. Uses the tokens in styles.css. */
+
+.ck { max-width: 900px; padding-bottom: 60px; }
+.ck .home { color: inherit; text-decoration: none; }
+.ck-crumb { font: 600 18px var(--f-display); color: var(--ink-2); }
+.ck .top .btn { margin-left: auto; text-decoration: none; color: var(--ink); }
+.ck-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin: 0 0 12px; }
+.ck-card h2 { font: 700 19px/1.2 var(--f-display); margin: 0 0 8px; }
+.ck-card h3 { font: 500 10.5px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin: 14px 0 6px; display: flex; align-items: center; gap: 6px; }
+.ck-card > summary { cursor: pointer; font-weight: 600; }
+.ck-card a { color: var(--ink); }
+
+.ck-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; align-items: end; }
+.ck-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; min-width: 0; }
+.ck-form input, .ck-form select, .ck-form textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 9px; font-weight: 400; }
+.ck-form textarea { margin-top: 6px; resize: vertical; font-size: 13px; }
+.ck-form details > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.ck-wide { grid-column: 1 / -1; }
+.ck-go { display: flex; justify-content: flex-end; }
+.ck-src { margin: 0; font: 12px var(--f-mono); color: var(--ink-2); }
+@media (max-width: 640px) { .ck-form { grid-template-columns: 1fr; } .ck-go .btn { width: 100%; } }
+
+.ck-bm { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13.5px; }
+.ck-bm > summary { cursor: pointer; font-weight: 600; }
+.ck-bm ol { padding-left: 20px; margin: 6px 0 0; }
+.ck-bm a.btn { text-decoration: none; color: var(--ink); cursor: grab; }
+
+.ck-busy { color: var(--ink-2); font-style: italic; }
+#ck-out > .warn { margin: 0 0 10px; }
+.ck-verdict { font-size: 16px; font-weight: 500; margin: 0 0 4px; }
+.ck-cands { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; font-size: 13.5px; }
+.ck-issues { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ck-issue { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; font-size: 14px; }
+.ck-issue q { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.ck-sev { font: 600 10.5px var(--f-mono); text-transform: uppercase; letter-spacing: .05em; }
+.sev-high { border-color: var(--danger); } .sev-high .ck-sev { color: var(--danger); }
+.sev-medium { border-color: var(--c-orange); } .sev-medium .ck-sev { color: var(--c-orange); }
+.sev-low .ck-sev { color: var(--ink-2); }
+.ck-likes { margin: 0; padding-left: 20px; }
+.ck-meta { font: 12px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
+.ck-revs { padding-left: 18px; font-size: 13.5px; display: grid; gap: 8px; }
+
+.ck-near { display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 640px) { .ck-near { grid-template-columns: 1fr; } .ck-radar { max-width: 260px; margin: 0 auto; } }
+.ck-radar { width: 100%; height: auto; display: block; }
+.ck-radar .ring { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
+.ck-radar .ringt { font: 9px var(--f-mono); fill: var(--ink-2); }
+.ck-radar .home { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.ck-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 16px; }
+.ck-lists ol { margin: 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 4px; }
+.ck-lists h3 { margin-top: 4px; }
+.ck-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
