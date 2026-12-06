@@ -135,8 +135,8 @@ const MAX_INPUT = 256 * 1024;
 const MAX_TEXT = 60_000;
 /** Default Fireworks model (serverless, JSON-schema output). */
 const DEFAULT_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash";
-/** Gemini model used when `GEMINI_MODEL` isn't set: the cheapest one with a free tier. */
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
+/** Gemini model used when `GEMINI_MODEL` isn't set (2.5 Flash-Lite is closed to new keys). */
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 /** A Google match further than this from the listing's map spot is not trusted on its own, in metres. */
 const MATCH_RADIUS = 2000;
 /** Places API (New) base URL. */
@@ -787,8 +787,8 @@ async function askGemini(env: Env, system: string, user: string, schema: object)
       generationConfig: {
         responseMimeType: "application/json",
         responseJsonSchema: schema,
-        temperature: 0.2,
-        maxOutputTokens: 3000,
+        // Gemini 3 models are tuned for the default temperature, and any thinking counts toward the cap.
+        maxOutputTokens: 8192,
       },
     }),
     signal: AbortSignal.timeout(60_000),
@@ -798,7 +798,7 @@ async function askGemini(env: Env, system: string, user: string, schema: object)
   if (data.promptFeedback?.blockReason) throw new Error(`Gemini blocked the request (${data.promptFeedback.blockReason})`);
   const cand = data.candidates?.[0];
   if (cand?.finishReason === "MAX_TOKENS") throw new Error("the summary was cut off");
-  return (cand?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
+  return (cand?.content?.parts ?? []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text ?? "").join("");
 }
 
 /**
