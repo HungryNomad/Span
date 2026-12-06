@@ -71,7 +71,7 @@ test('distances, walking times and name matching', () => {
 });
 
 /**
- * Replaces fetch with canned Google and Fireworks answers for one test.
+ * Replaces fetch with canned Google and LLM answers for one test.
  * @param {(url: string, body: any) => object} answer
  * @returns {{calls: {url: string, body: any}[], restore: () => void}}
  */
@@ -113,13 +113,44 @@ test('checker: match, summary and nearby in one go', async () => {
   }
 });
 
+test('checker: Gemini sums up when its key is set, even beside Fireworks', async () => {
+  const summary = { name: 'Dua Homestay', area: 'Mui Ne', verdict: 'Noisy at night.', window: 'Jun - Nov 2026', used: 3, recent: 3, issues: [], positives: [] };
+  const f = fakeFetch((url) => (url.includes('generativelanguage')
+    ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '```json\n' + JSON.stringify(summary) + '\n```' }] } }] }
+    : { places: [] }));
+  try {
+    const out = await (await checkStay(post({ name: 'Dua Homestay', text: 'reviews…' }), { GEMINI_API_KEY: 'g', FIREWORKS_API_KEY: 'f' })).json();
+    assert.equal(out.summary.verdict, 'Noisy at night.');
+    assert.ok(!f.calls.some((c) => c.url.includes('fireworks')), 'Fireworks is not called');
+    const llm = f.calls.find((c) => c.url.includes('generativelanguage'));
+    assert.match(llm.url, /models\/gemini-2\.5-flash-lite:generateContent$/);
+    assert.equal(llm.body.generationConfig.responseMimeType, 'application/json');
+    assert.ok(llm.body.generationConfig.responseJsonSchema.properties.issues, 'the schema is sent');
+    assert.match(llm.body.contents[0].parts[0].text, /Dua Homestay/);
+  } finally {
+    f.restore();
+  }
+});
+
+test('checker: a cut-off Gemini answer becomes a note', async () => {
+  const f = fakeFetch(() => ({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"name":' }] } }] }));
+  try {
+    const out = await (await checkStay(post({ name: 'Dua Homestay', text: 'reviews…' }), { GEMINI_API_KEY: 'g', GEMINI_MODEL: 'gemini-3.1-flash-lite' })).json();
+    assert.equal(out.summary, null);
+    assert.match(out.notes.join(' '), /cut off/);
+    assert.match(f.calls[0].url, /gemini-3\.1-flash-lite:generateContent$/);
+  } finally {
+    f.restore();
+  }
+});
+
 test('checker: without secrets it says which to add and calls nothing', async () => {
   const f = fakeFetch(() => ({}));
   try {
     const out = await (await checkStay(post({ url: 'https://www.airbnb.com/rooms/1' }), {})).json();
     assert.equal(f.calls.length, 0);
     assert.equal(out.notes.length, 2);
-    assert.match(out.notes.join(' '), /GOOGLE_MAPS_API_KEY.*FIREWORKS_API_KEY/);
+    assert.match(out.notes.join(' '), /GOOGLE_MAPS_API_KEY.*GEMINI_API_KEY.*FIREWORKS_API_KEY/);
     assert.equal((await checkStay(post({}), {})).status, 400);
   } finally {
     f.restore();

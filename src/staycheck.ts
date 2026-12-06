@@ -1,14 +1,16 @@
 /**
  * Stay checker: `POST /api/check` takes what was read off an Airbnb,
  * Booking.com or Agoda listing (by the bookmarklet, or pasted), matches the
- * property on Google Places, sums up recent reviews with an LLM (Fireworks),
+ * property on Google Places, sums up recent reviews with an LLM (Gemini or
+ * Fireworks),
  * and lists gyms, grocery stores and restaurants within walking distance.
  *
  * Every step is optional: a missing secret or a failed call becomes a note in
  * the answer, and the rest still runs.
  *
  * Secrets (Worker runtime variables): `GOOGLE_MAPS_API_KEY` (Places API
- * (New)), `FIREWORKS_API_KEY`, and optionally `FIREWORKS_MODEL`.
+ * (New)), and for the summary `GEMINI_API_KEY` or `FIREWORKS_API_KEY` (Gemini
+ * wins when both are set). `GEMINI_MODEL` and `FIREWORKS_MODEL` pick models.
  *
  * @module
  */
@@ -18,6 +20,8 @@ declare global {
     GOOGLE_MAPS_API_KEY?: string;
     FIREWORKS_API_KEY?: string;
     FIREWORKS_MODEL?: string;
+    GEMINI_API_KEY?: string;
+    GEMINI_MODEL?: string;
   }
 }
 
@@ -96,6 +100,8 @@ const MAX_INPUT = 256 * 1024;
 const MAX_TEXT = 60_000;
 /** Default Fireworks model (serverless, JSON-schema output). */
 const DEFAULT_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash";
+/** Gemini model used when `GEMINI_MODEL` isn't set: the cheapest one with a free tier. */
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
 /** A Google match further than this from the listing's map spot is not trusted on its own, in metres. */
 const MATCH_RADIUS = 2000;
 /** Places API (New) base URL. */
@@ -367,9 +373,10 @@ async function nearbyOf(env: Env, kind: NearbyKind, at: LatLng): Promise<Nearby[
 }
 
 /**
- * Asks the LLM to sum up the reviews and flag likely problems.
+ * Asks the LLM to sum up the reviews and flag likely problems, using Gemini
+ * when `GEMINI_API_KEY` is set and Fireworks otherwise.
  *
- * @param env - Bindings (needs `FIREWORKS_API_KEY`).
+ * @param env - Bindings (needs `GEMINI_API_KEY` or `FIREWORKS_API_KEY`).
  * @param input - The listing as read from the page.
  * @param google - The matched Google place, for its reviews.
  * @returns The summary.
@@ -388,21 +395,67 @@ async function summarize(env: Env, input: CheckInput, google: GooglePlace | null
     "Answer only with JSON matching this schema:",
     JSON.stringify(SUMMARY_SCHEMA),
   ].join(" ");
-  const parts = [
+  const user = [
     input.url && `Listing link: ${input.url}`,
     input.name && `Listing name: ${input.name}`,
     input.ld && `Structured data on the page:\n${input.ld}`,
     input.text && `Text of the listing page (reviews may be anywhere in it):\n${input.text}`,
     google && `Google reviews of "${google.name}" (rated ${google.rating ?? "?"} from ${google.count}):\n` +
       google.reviews.map((r) => `- ${r.when.slice(0, 10)} · ${r.rating}★ · ${r.text}`).join("\n"),
-  ].filter(Boolean);
+  ].filter(Boolean).join("\n\n");
+  return parseJson(env.GEMINI_API_KEY ? await askGemini(env, system, user) : await askFireworks(env, system, user));
+}
 
+/**
+ * Calls Gemini's `generateContent` with the summary schema as structured output.
+ *
+ * @param env - Bindings with `GEMINI_API_KEY` and optionally `GEMINI_MODEL`.
+ * @param system - System instruction.
+ * @param user - The listing and reviews.
+ * @returns The model's JSON text.
+ * @throws {Error} On an HTTP error, a blocked prompt or a cut-off answer.
+ */
+async function askGemini(env: Env, system: string, user: string): Promise<string> {
+  const model = encodeURIComponent(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": env.GEMINI_API_KEY!, "content-type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseJsonSchema: SUMMARY_SCHEMA,
+        temperature: 0.2,
+        maxOutputTokens: 3000,
+      },
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${data?.error?.message ?? "no details"}`);
+  if (data.promptFeedback?.blockReason) throw new Error(`Gemini blocked the request (${data.promptFeedback.blockReason})`);
+  const cand = data.candidates?.[0];
+  if (cand?.finishReason === "MAX_TOKENS") throw new Error("the summary was cut off");
+  return (cand?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
+}
+
+/**
+ * Calls Fireworks' OpenAI-style chat completions with the summary schema.
+ *
+ * @param env - Bindings with `FIREWORKS_API_KEY` and optionally `FIREWORKS_MODEL`.
+ * @param system - System message.
+ * @param user - The listing and reviews.
+ * @returns The model's JSON text.
+ * @throws {Error} On an HTTP error or a cut-off answer.
+ */
+async function askFireworks(env: Env, system: string, user: string): Promise<string> {
   const res = await fetch("https://api.fireworks.ai/inference/v1/chat/completions", {
     method: "POST",
     headers: { authorization: `Bearer ${env.FIREWORKS_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
       model: env.FIREWORKS_MODEL || DEFAULT_MODEL,
-      messages: [{ role: "system", content: system }, { role: "user", content: parts.join("\n\n") }],
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
       response_format: { type: "json_schema", json_schema: { name: "StayCheck", schema: SUMMARY_SCHEMA } },
       temperature: 0.2,
       max_tokens: 3000,
@@ -413,7 +466,22 @@ async function summarize(env: Env, input: CheckInput, google: GooglePlace | null
   if (!res.ok) throw new Error(`Fireworks ${res.status}: ${data?.error?.message ?? data?.error ?? "no details"}`);
   const choice = data.choices?.[0];
   if (choice?.finish_reason === "length") throw new Error("the summary was cut off");
-  return JSON.parse(choice?.message?.content ?? "");
+  return choice?.message?.content ?? "";
+}
+
+/**
+ * Parses a model's JSON answer, tolerating a Markdown code fence around it.
+ *
+ * @param text - The raw answer.
+ * @returns The parsed summary.
+ * @throws {Error} When the answer isn't JSON.
+ */
+function parseJson(text: string): Summary {
+  try {
+    return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch {
+    throw new Error("the summary wasn't valid JSON");
+  }
 }
 
 /**
@@ -454,9 +522,9 @@ export async function checkStay(req: Request, env: Env): Promise<Response> {
   if (!input.name && !input.text && !input.url) return json({ error: "send a link, a name or the listing's text" }, 400);
 
   const notes: string[] = [];
-  const hasGoogle = !!env.GOOGLE_MAPS_API_KEY, hasLlm = !!env.FIREWORKS_API_KEY;
+  const hasGoogle = !!env.GOOGLE_MAPS_API_KEY, hasLlm = !!(env.GEMINI_API_KEY || env.FIREWORKS_API_KEY);
   if (!hasGoogle) notes.push("Google matching and nearby places are off: add the secret GOOGLE_MAPS_API_KEY to the span Worker.");
-  if (!hasLlm) notes.push("The review summary is off: add the secret FIREWORKS_API_KEY to the span Worker.");
+  if (!hasLlm) notes.push("The review summary is off: add the secret GEMINI_API_KEY (or FIREWORKS_API_KEY) to the span Worker.");
 
   const from = input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined;
   // Without a name there's nothing to search Google for, so read it off the listing first.
