@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { checkStay, isMatch, metresBetween, nameWords, walkMinutes } from '../src/staycheck.ts';
+import { checkStay, isMatch, metresBetween, nameWords, nearbyMap, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+const { mapSrc, normCheck, travelText } = S;
 
 /**
  * Gzips and URL-safe base64-encodes JSON the way the bookmarklet does.
@@ -90,11 +91,21 @@ const place = (name, lat, lng, extra = {}) => ({ id: name, displayName: { text: 
 
 const post = (body) => new Request('https://span.test/api/check', { method: 'POST', body: JSON.stringify(body) });
 
-test('checker: match, summary and nearby in one go', async () => {
+test('checker: match, summary, nearby, gym extras and travel times in one go', async () => {
   const summary = { name: 'Dua Homestay', area: 'Mui Ne', verdict: 'Fine.', window: 'Jun - Nov 2026', used: 6, recent: 5, issues: [], positives: [] };
+  const gymExtra = {
+    photos: [1, 2, 3, 4, 5].map((n) => ({ name: `places/g/photos/${n}`, authorAttributions: [{ displayName: 'Ann', uri: 'https://maps.google.com/contrib/1' }] })),
+    reviews: [{ rating: 5, text: { text: 'Day pass is 100k' }, publishTime: '2026-10-02T00:00:00Z' }],
+  };
   const f = fakeFetch((url, body) => {
     if (url.endsWith(':searchText')) return { places: [place('Dua Homestay', 10.9502, 108.2, { rating: 4.7, userRatingCount: 40, reviews: [{ rating: 5, text: { text: 'Lovely' }, publishTime: '2026-11-01T00:00:00Z' }] })] };
-    if (url.endsWith(':searchNearby')) return { places: [place(`${body.includedTypes[0]} far`, 10.96, 108.2), place(`${body.includedTypes[0]} near`, 10.951, 108.2, { rating: 4.2 })] };
+    if (url.endsWith(':searchNearby')) {
+      const t = body.includedTypes[0], extra = t === 'gym' ? gymExtra : {};
+      return { places: [place(`${t} far`, 10.96, 108.2, extra), place(`${t} near`, 10.951, 108.2, { rating: 4.2, ...extra })] };
+    }
+    if (url.includes('/media?')) return { name: 'x', photoUri: `https://lh3.googleusercontent.com/${url.split('/photos/')[1].split('/')[0]}` };
+    if (url.includes('computeRouteMatrix')) return body.destinations.map((_, i) => ({ destinationIndex: i, condition: 'ROUTE_EXISTS', duration: body.travelMode === 'WALK' ? `${(i + 1) * 300}s` : '120s' }));
+    if (body?.response_format?.json_schema?.name === 'GymPasses') return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ gyms: [{ gym: 0, day: '100k VND', week: '', source: 'review', when: '2026-10', quote: 'Day pass is 100k' }, { gym: 5, day: '1', week: '', source: 'review', when: '', quote: '' }] }) } }] };
     return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(summary) } }] };
   });
   try {
@@ -105,12 +116,70 @@ test('checker: match, summary and nearby in one go', async () => {
     assert.equal(out.summary.verdict, 'Fine.');
     assert.deepEqual(out.nearby.gym.map((p) => p.name), ['gym near', 'gym far']);
     assert.deepEqual(out.notes, []);
-    const llm = f.calls.find((c) => c.url.includes('fireworks'));
+    const near = out.nearby.gym[0];
+    assert.equal(near.photos.length, 4, 'four photos per gym by default');
+    assert.deepEqual(near.photos[0], { url: 'https://lh3.googleusercontent.com/1', by: 'Ann', byUrl: 'https://maps.google.com/contrib/1' });
+    assert.equal(near.pass.day, '100k VND');
+    assert.equal(near.pass.when, '2026-10');
+    assert.equal(out.nearby.gym[1].pass, undefined, 'a gym number that does not exist is dropped');
+    assert.ok(!('extra' in near), 'raw extras stay on the server');
+    assert.deepEqual([near.walk, near.drive], [5, 2]);
+    assert.deepEqual(out.nearby.grocery.map((p) => p.walk), [15, 20], 'groceries come after gyms in the matrix');
+    assert.equal(out.nearby.food[0].walk, undefined, 'restaurants keep the estimate');
+    const llm = f.calls.find((c) => c.url.includes('fireworks') && c.body.response_format.json_schema.name === 'StayCheck');
     assert.match(llm.body.messages[1].content, /Lovely/, 'Google reviews reach the summary');
-    assert.equal(f.calls.length, 5, 'one search, three nearby lists, one summary');
+    const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
+    const near0 = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] !== 'gym');
+    assert.ok(gymSearch && near0);
+    // 1 search, 3 nearby, 1 summary, 8 photos, 1 pass read, 2 route matrices (websites aren't listed here).
+    assert.equal(f.calls.length, 16);
   } finally {
     f.restore();
   }
+});
+
+test('checker: GYM_PHOTOS=0 skips photos', async () => {
+  const f = fakeFetch((url, body) => (url.endsWith(':searchNearby')
+    ? { places: body.includedTypes[0] === 'gym' ? [place('Gym', 10.951, 108.2, { photos: [{ name: 'places/g/photos/1' }] })] : [] }
+    : url.includes('computeRouteMatrix') ? [] : {}));
+  try {
+    const out = await (await checkStay(post({ name: 'X', lat: 10.95, lng: 108.2, placeId: null }), { GOOGLE_MAPS_API_KEY: 'k', GYM_PHOTOS: '0' })).json();
+    assert.equal(out.nearby.gym[0].photos, undefined);
+    assert.ok(!f.calls.some((c) => c.url.includes('/media')));
+  } finally {
+    f.restore();
+  }
+});
+
+test('static map: stay pin, labelled pins per kind, walking rings; the key stays on the server', async () => {
+  const q = new URLSearchParams(staticMapQuery({ lat: 10.95, lng: 108.2 }, { gym: [{ lat: 10.951, lng: 108.2 }], food: [{ lat: 10.95, lng: 108.201 }] }));
+  const markers = q.getAll('markers');
+  assert.match(markers[0], /label:S\|10\.95000,108\.20000$/);
+  assert.match(markers[1], /color:0x2F6FDB\|label:1\|10\.95100,108\.20000$/);
+  assert.match(markers[2], /label:G\|/);
+  assert.equal(q.getAll('path').length, 1, 'one 5-minute ring when everything is close');
+  const f = fakeFetch(() => ({}));
+  globalThis.fetch = async (url) => { f.calls.push({ url: String(url) }); return new Response('png', { headers: { 'content-type': 'image/png' } }); };
+  try {
+    const res = await nearbyMap(new Request('https://span.test/api/check/map?at=10.95,108.2&gym=10.951,108.2|bad'), { GOOGLE_MAPS_API_KEY: 'sekret' });
+    assert.equal(res.headers.get('content-type'), 'image/png');
+    assert.match(f.calls[0].url, /^https:\/\/maps\.googleapis\.com\/maps\/api\/staticmap\?.*key=sekret$/);
+    assert.equal((await nearbyMap(new Request('https://span.test/api/check/map'), { GOOGLE_MAPS_API_KEY: 'k' })).status, 400);
+    assert.equal((await nearbyMap(new Request('https://span.test/api/check/map?at=1,2'), {})).status, 503);
+  } finally {
+    f.restore();
+  }
+});
+
+test('client: travel text, map address, and saved checks keep times and pass prices', () => {
+  assert.equal(travelText({ minutes: 6 }), '~6 min walk');
+  assert.equal(travelText({ minutes: 6, walk: 8, drive: 3 }), '8 min walk · 3 min drive');
+  assert.equal(mapSrc({ lat: 10.95, lng: 108.2 }, { gym: [{ location: { lat: 10.951, lng: 108.2 } }], grocery: [] }), '/api/check/map?at=10.95000%2C108.20000&gym=10.95100%2C108.20000');
+  const c = normCheck({ at: '2026-12-06', name: 'X', nearby: { gym: [{ name: 'G', lat: 1, lng: 2, metres: 10, minutes: 1, walk: 2, drive: 1, photos: [{ url: 'https://x' }], pass: { day: '100k', week: '', source: 'website', when: 'nope', quote: 'q' } }] } });
+  const g = c.nearby.gym[0];
+  assert.deepEqual([g.walk, g.drive], [2, 1]);
+  assert.deepEqual(g.pass, { day: '100k', week: '', source: 'website', when: '', quote: 'q' });
+  assert.equal(g.photos, undefined, 'photo addresses are not saved');
 });
 
 test('checker: Gemini sums up when its key is set, even beside Fireworks', async () => {

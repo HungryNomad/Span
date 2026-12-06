@@ -18,10 +18,27 @@
  * @property {number} count Number of Google ratings.
  * @property {string} url Google Maps link.
  * @property {number} metres Straight-line distance.
- * @property {number} minutes Rough walking time.
+ * @property {number} minutes Rough walking time (straight line plus a third).
+ * @property {number} [walk] Walking time by Google's routes, in minutes.
+ * @property {number} [drive] Driving time by Google's routes (no traffic), in minutes.
+ * @property {GymPass} [pass] Day or week pass prices found for a gym.
  * @property {number} lat
  * @property {number} lng
  */
+
+/**
+ * Gym pass prices the LLM found in reviews, Google's info or the gym's site.
+ * Unverified: shown with where they came from.
+ * @typedef {object} GymPass
+ * @property {string} day Day pass price as written, or ''.
+ * @property {string} week Week pass price as written, or ''.
+ * @property {'review' | 'website' | 'google'} source
+ * @property {string} when Month of the review, `YYYY-MM`, or ''.
+ * @property {string} quote The words the price comes from.
+ */
+
+/** Static map pin labels per kind, in list order (matches the Worker's `MAP_MARKS`). */
+export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123456', grocery: 'ABCDEF', food: 'GHJKLMNP' });
 
 /**
  * One problem guests report.
@@ -69,10 +86,52 @@ const KEEP = 5;
  * anything outside its own body): reads the name, map spot, structured data
  * and visible text (open dialogs first, where "all reviews" usually shows),
  * gzips it, and opens Span's checker with it in the address's `#import=`.
+ *
+ * On Airbnb it first opens "Show all reviews" and scrolls that list until
+ * no more load (or about 45k characters), showing its progress on the page.
+ * That takes a few seconds, after which the browser may block opening a new
+ * tab, so it then offers an "Open in Span" button instead.
  * @param {string} origin Span's origin, like `https://span.example.com`.
  */
-function grab(origin) {
-  const win = window.open('about:blank', '_blank');
+async function grab(origin) {
+  const airbnb = /(^|\.)airbnb\./.test(location.hostname);
+  // Elsewhere nothing waits, so the tab can open while the click still counts.
+  const early = airbnb ? null : window.open('about:blank', '_blank');
+  const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+  const box = document.createElement('div');
+  box.setAttribute('style', 'position:fixed;z-index:2147483647;left:50%;top:16px;transform:translateX(-50%);background:#1f2933;color:#fff;font:14px/1.4 system-ui,sans-serif;padding:10px 14px;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center');
+  const say = (/** @type {string} */ t) => { box.textContent = t; if (!box.isConnected) document.body.append(box); };
+  const dialogs = () => [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].map((d) => /** @type {HTMLElement} */ (d));
+  const reviewsDialog = () => dialogs().find((d) => /review/i.test(d.innerText) && d.innerText.length > 300);
+
+  if (airbnb) {
+    say('Span: opening the reviews…');
+    let dlg = reviewsDialog();
+    if (!dlg) {
+      const btns = [...document.querySelectorAll('button,a')].map((b) => /** @type {HTMLElement} */ (b));
+      const open = btns.find((b) => /show (all|more)\b.*reviews?/i.test(b.innerText)) ?? btns.find((b) => /^\s*[\d,.]+\s+reviews?\s*$/i.test(b.innerText));
+      open?.click();
+      for (let i = 0; i < 20 && !(dlg = reviewsDialog()); i++) await sleep(250);
+    }
+    if (dlg) {
+      // The list scrolls inside the dialog; scrolling it to the end loads the next batch.
+      const scroller = () => [dlg, ...dlg.querySelectorAll('*')].map((e) => /** @type {HTMLElement} */ (e))
+        .filter((e) => e.scrollHeight > e.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(e).overflowY))
+        .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      let last = 0, still = 0;
+      for (let i = 0; i < 40 && still < 3; i++) {
+        const el = scroller();
+        if (el) el.scrollTop = el.scrollHeight;
+        await sleep(900);
+        const len = dlg.innerText.length;
+        say(`Span: loading reviews… ${Math.round(len / 1000)}k characters`);
+        if (len >= 45000) break;
+        still = len > last ? 0 : still + 1;
+        last = len;
+      }
+    }
+  }
+
   const lds = [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '');
   const objs = lds.flatMap((s) => { try { return [JSON.parse(s)].flat(); } catch { return []; } }).flatMap((o) => [o, ...(o?.['@graph'] ?? [])]);
   const lodge = objs.find((o) => /Hotel|Lodging|Apartment|Hostel|Resort|BedAndBreakfast|VacationRental|House|Accommodation/.test(String(o?.['@type'])));
@@ -80,21 +139,30 @@ function grab(origin) {
   const geo = lodge?.geo?.latitude ? [0, lodge.geo.latitude, lodge.geo.longitude]
     : /data-atlas-latlng="(-?[\d.]+),(-?[\d.]+)"/.exec(html) ?? /"lat(?:itude)?"\s*:\s*"?(-?\d{1,2}\.\d{3,})"?\s*,\s*"(?:lng|lon|longitude)"\s*:\s*"?(-?\d{1,3}\.\d{3,})/.exec(html);
   const og = document.querySelector('meta[property="og:title"]')?.getAttribute('content');
-  const dialogs = [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].map((d) => /** @type {HTMLElement} */ (d).innerText).join('\n');
+  const dtexts = dialogs().map((d) => d.innerText);
+  // The page text includes the dialogs too; drop them there so they aren't sent twice.
+  const body = dtexts.reduce((t, d) => (d.length > 200 ? t.replace(d, '') : t), document.body.innerText);
   const data = {
-    url: location.origin + location.pathname,
+    url: location.origin + location.pathname.replace(/\/reviews\/?$/, ''),
     name: String(lodge?.name ?? document.querySelector('h1')?.textContent ?? og ?? document.title).trim(),
     lat: geo ? Number(geo[1]) : undefined,
     lng: geo ? Number(geo[2]) : undefined,
     ld: lds.join('\n').slice(0, 20000),
-    text: `${dialogs}\n\n${document.body.innerText}`.slice(0, 60000),
+    text: `${dtexts.join('\n')}\n\n${body}`.slice(0, 60000),
   };
-  new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer().then((buf) => {
-    let bin = '';
-    for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
-    const url = `${origin}/check#import=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
-    if (win) win.location.href = url; else location.href = url;
-  });
+  const buf = await new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  let bin = '';
+  for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
+  const url = `${origin}/check#import=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  if (early) { early.location.href = url; box.remove(); return; }
+  if (!airbnb) { location.href = url; return; }
+  if (window.open(url, '_blank')) { box.remove(); return; }
+  say(`Span: read ${Math.round(data.text.length / 1000)}k characters.`);
+  const go = document.createElement('button');
+  go.textContent = 'Open in Span';
+  go.setAttribute('style', 'font:inherit;font-weight:600;background:#fff;color:#1f2933;border:0;border-radius:8px;padding:6px 12px;cursor:pointer');
+  go.onclick = () => { if (!window.open(url, '_blank')) location.href = url; box.remove(); };
+  box.append(go);
 }
 
 /**
@@ -183,6 +251,44 @@ function latLng(v) {
 }
 
 /**
+ * Cleans gym pass prices, or undefined when there's no price.
+ * @param {any} v
+ * @returns {GymPass | undefined}
+ */
+function normPass(v) {
+  const day = str(v?.day, 40), week = str(v?.week, 40);
+  if (!day && !week) return undefined;
+  return {
+    day, week, source: ['review', 'website', 'google'].includes(v.source) ? v.source : 'review',
+    when: /^\d{4}-\d{2}$/.test(v.when) ? v.when : '', quote: str(v.quote, 200),
+  };
+}
+
+/**
+ * Walking (and driving) time of a place as short text: "6 min walk · 2 min drive",
+ * or "~6 min walk" when only the straight-line estimate is known.
+ * @param {NearPlace} p
+ * @returns {string}
+ */
+export const travelText = (p) => [p.walk ? `${p.walk} min walk` : `~${p.minutes} min walk`, p.drive ? `${p.drive} min drive` : ''].filter(Boolean).join(' · ');
+
+/**
+ * The address of the Worker's static map of the nearby places.
+ * @param {{lat: number, lng: number}} at The stay.
+ * @param {Partial<Record<NearbyKind, {lat?: number, lng?: number, location?: {lat: number, lng: number}}[]>>} nearby
+ * @returns {string}
+ */
+export function mapSrc(at, nearby) {
+  const ll = (/** @type {{lat: number, lng: number}} */ p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
+  const q = new URLSearchParams({ at: ll(at) });
+  for (const [k] of KINDS) {
+    const pts = (nearby[k] ?? []).slice(0, MAP_LABELS[k].length).map((p) => latLng(p.location ?? p)).filter((p) => !!p);
+    if (pts.length) q.set(k, pts.map((p) => ll(/** @type {{lat: number, lng: number}} */ (p))).join('|'));
+  }
+  return `/api/check/map?${q}`;
+}
+
+/**
  * Cleans a saved stay check (from a stored plan or the checker's answer),
  * keeping only known fields within sane sizes.
  * @param {any} r Anything.
@@ -219,6 +325,9 @@ export function normCheck(r) {
         return pos && str(p.name, 1) ? [{
           name: str(p.name, 120), rating: num(p.rating, null), count: Math.max(0, Math.round(num(p.count, 0))), url: link(p.url),
           metres: Math.max(0, Math.round(num(p.metres, 0))), minutes: Math.max(1, Math.round(num(p.minutes, 1))), ...pos,
+          ...(num(p.walk, 0) > 0 && { walk: Math.round(p.walk) }),
+          ...(num(p.drive, 0) > 0 && { drive: Math.round(p.drive) }),
+          ...(normPass(p.pass) && { pass: normPass(p.pass) }),
         }] : [];
       }).sort((/** @type {NearPlace} */ a, /** @type {NearPlace} */ b) => a.metres - b.metres).slice(0, KEEP),
     ])));
@@ -234,6 +343,6 @@ export function normCheck(r) {
 export function nearestText(check) {
   return KINDS.map(([k, , label]) => {
     const p = check.nearby?.[k]?.[0];
-    return p ? `${label} ${p.minutes} min` : '';
+    return p ? `${label} ${p.walk ?? p.minutes} min` : '';
   }).filter(Boolean).join(' · ');
 }

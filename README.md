@@ -18,7 +18,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 - **Deciding how long to stay:** the first adjustable item with something after it is the one you're deciding on. Drag the end of its bar, use the slider, or tap a day in the fare strip. The compare panel shows each option's total and a chart by departure day.
 - **Drag lock:** the lock button next to **+ Add** starts locked on every visit, so swiping around a view never moves a date or an item. Unlock it to drag bubble ends, bars, ranks and the stay slider.
 - **Undo:** every change shows a toast saying what changed (like "Bangkok now Dec 29 – Jan 3"), with **Undo**. More of the same change while it shows (the rest of a drag, typing in one field) folds into one step.
-- **Stay check** (`/check`, also in the plan menu and on every stay's sheet): give it an Airbnb, Booking.com or Agoda listing and it finds the property on Google, sums up the recent reviews (last 3, 6 or 12 months) with the likely problems, and lists gyms, grocery stores and restaurants with rough walking times. Those sites block servers, so the page offers a **Span import** bookmark that reads the listing in your own browser (open "Show all reviews" first); a Booking or Agoda link alone also works, since its address carries the name, and so does pasting the page's text. **Save to this stay** keeps the result on a stay, where its sheet shows the verdict, the issues and the nearest of each.
+- **Stay check** (`/check`, also in the plan menu and on every stay's sheet): give it an Airbnb, Booking.com or Agoda listing and it finds the property on Google, sums up the recent reviews (last 3, 6 or 12 months) with the likely problems, and shows gyms, grocery stores and restaurants as pins on a Google map. Gyms and groceries get walking and driving minutes from Google's routes; each gym opens to its Google photos (loaded ahead) and any day or week pass price found in its reviews, Google info or website, marked unverified with its source. Those sites block servers, so the page offers a **Span import** bookmark that reads the listing in your own browser (on Airbnb it opens "Show all reviews" and scrolls it by itself; elsewhere open it first); a Booking or Agoda link alone also works, since its address carries the name, and so does pasting the page's text. **Save to this stay** keeps the result on a stay, where its sheet shows the verdict, the issues and the nearest of each.
 - Plans save automatically to D1. Round-1 plans upgrade in the browser when opened (no migration). The first visit creates a sample plan (90-day Vietnam visa from Oct 20 2026, rooms in Vietnam, Bangkok/Taipei options, made-up prices).
 
 ## Layout
@@ -36,7 +36,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `public/app/lanes.js` | Lanes view (main); `calendar.js`, `routemap.js`, `cards.js`, `story.js` the other views; `timeline.js` + `compare.js` the Zoom view; styles for the new views in `public/views.css` |
 | `public/app/images.js` | Resizes pictures in the browser before upload |
 | `public/check.html`, `public/app/check.js` | The stay checker page; `public/app/staycheck.js` holds its bookmarklet, link parsing and the saved check (pure, unit-tested) |
-| `src/staycheck.ts` | `POST /api/check`: Google Places match, Gemini or Fireworks review summary, nearby places |
+| `src/staycheck.ts` | `POST /api/check`: Google Places match, Gemini or Fireworks review summary, nearby places with travel times, gym photos and pass prices; `GET /api/check/map`: the nearby static map |
 | `test/` | `node --test` unit tests for the model, trips and places |
 | `docs/mockups.html` | The UI directions (mockups) |
 
@@ -54,6 +54,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `GET /api/images/:id[/thumb]` | The picture or its thumbnail |
 | `DELETE /api/images/:id` | Delete a picture |
 | `POST /api/check` | Stay check from `{ url?, name?, area?, text?, ld?, lat?, lng?, placeId?, months? }`; returns `{ name, location, google, candidates, summary, nearby, notes }`. A missing secret or failed step becomes a note, and the rest still runs |
+| `GET /api/check/map` | `?at=lat,lng&gym=…&grocery=…&food=…` (points as `lat,lng` joined by `\|`): the nearby map as a Google Static Maps image; the key stays on the server |
 
 ## Local development
 
@@ -95,7 +96,11 @@ Every push to `main` then migrates D1 and deploys. If the migration step fails w
 
 Workers & Pages → `span` → Settings → Variables and Secrets → Add (type **Secret**):
 
-- `GOOGLE_MAPS_API_KEY`: a Google Cloud key with **Places API (New)** enabled (restrict the key to that API). Each check makes one Text Search with reviews (Enterprise + Atmosphere SKU) and three Nearby Searches (Enterprise SKU); each SKU has 1,000 free calls a month.
+- `GOOGLE_MAPS_API_KEY`: a Google Cloud key with **Places API (New)**, **Routes API** and **Maps Static API** enabled (restrict the key to those three). Per check:
+  - Places: one Text Search with reviews (Enterprise + Atmosphere), one gym Nearby Search with reviews and photos (Enterprise + Atmosphere) and two other Nearby Searches (Enterprise). Each SKU has 1,000 free calls a month.
+  - Place Photos: up to 4 per gym, 6 gyms, so up to 24 ($7 per 1,000 after 1,000 free a month, about 40 checks). Set `GYM_PHOTOS` (plain variable, 0 to 10) to change the number per gym.
+  - Routes: one walking and one driving Route Matrix for up to 12 gyms and groceries, so up to 24 elements ($5 per 1,000 after 10,000 free).
+  - Maps Static API: one image each time a check is shown ($2 per 1,000 after 10,000 free). Without it the page falls back to a plain drawing.
 - `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-2.5-flash-lite`, which has a free tier. When it's set, Gemini is used even if Fireworks is too.
 - `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary, used when there's no Gemini key. One of the two is enough. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
 

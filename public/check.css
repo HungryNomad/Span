@@ -41,13 +41,27 @@
 .ck-meta { font: 12px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
 .ck-revs { padding-left: 18px; font-size: 13.5px; display: grid; gap: 8px; }
 
-.ck-near { display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start; }
-@media (max-width: 640px) { .ck-near { grid-template-columns: 1fr; } .ck-radar { max-width: 260px; margin: 0 auto; } }
-.ck-radar { width: 100%; height: auto; display: block; }
+.ck-near { display: grid; gap: 14px; }
+.ck-mapbox { max-width: 640px; }
+.ck-map { width: 100%; height: auto; aspect-ratio: 16 / 10; display: block; border-radius: var(--r); border: 1px solid var(--line); background: var(--line); }
+.ck-radar { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }
 .ck-radar .ring { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
 .ck-radar .ringt { font: 9px var(--f-mono); fill: var(--ink-2); }
 .ck-radar .home { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
-.ck-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 16px; }
-.ck-lists ol { margin: 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 4px; }
+.ck-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.ck-lists ol { margin: 0; padding: 0; list-style: none; font-size: 13.5px; display: grid; gap: 6px; }
+.ck-kind.ck-gym, .ck-kind.ck-grocery { grid-column: 1 / -1; }
+.ck-kind .ck-meta { white-space: normal; }
+.ck-pin { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 600 10.5px var(--f-mono); color: #fff; vertical-align: 1px; }
+.ck-gym .ck-pin { background: var(--c-blue); }
+.ck-grocery .ck-pin { background: var(--c-green); }
+.ck-food .ck-pin { background: var(--c-orange); }
+.ck-gym details > summary { cursor: pointer; }
+.ck-gym details[open] > summary { margin-bottom: 6px; }
+.ck-pass { margin: 4px 0 8px; }
+.ck-photos { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
+.ck-photos figure { margin: 0; flex: 0 0 auto; scroll-snap-align: start; }
+.ck-photos img { height: 160px; width: auto; max-width: 80vw; object-fit: cover; border-radius: 8px; display: block; background: var(--line); }
+.ck-photos figcaption { font: 10.5px var(--f-mono); color: var(--ink-2); margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-lists h3 { margin-top: 4px; }
 .ck-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
