@@ -275,8 +275,7 @@ function itemView(app, it) {
 }
 
 /**
- * A stay's saved check (verdict, issues, nearest gym, grocery and
- * restaurant) with a link to the checker, or just the link.
+ * A stay's saved check (verdict, issues, nearest gym and restaurant) with a link to the checker, or just the link.
  * @param {App} app
  * @param {Item} it
  * @returns {string} HTML; empty for anything but a stay in a saved plan.

@@ -32,7 +32,7 @@ import { $, esc } from './ui.js';
  */
 
 /** Dot colors for the nearby kinds. */
-const KIND_COLOR = { gym: 'var(--c-blue)', grocery: 'var(--c-green)', food: 'var(--c-orange)' };
+const KIND_COLOR = { gym: 'var(--c-blue)', food: 'var(--c-orange)' };
 /** Severity words. */
 const SEV = { high: 'Serious', medium: 'Worth knowing', low: 'Minor' };
 
@@ -165,7 +165,7 @@ function radar(at, nearby) {
 }
 
 /** Where a gym price came from, in words. */
-const PASS_FROM = { review: 'a Google review', website: "the gym's website", google: "Google's info" };
+const PASS_FROM = { review: 'a Google review', website: "the gym's website", google: "Google's info", web: 'a web search' };
 
 /**
  * A gym's pass prices with where they came from, or '' when none were found.
@@ -189,12 +189,13 @@ function passView(pass) {
 function gymRow(p, label, spot) {
   const photos = (p.photos ?? []).map((/** @type {any} */ ph) => `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`).join('');
   const head = `<span class="ck-pin">${label}</span> ${esc(p.name)} <span class="ck-meta">${travelText(p)} · ${stars(p.rating, p.count)}${p.pass ? ' · pass price' : ''}</span>`;
-  if (!photos && !p.pass) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
-  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-strip"><button type="button" class="ck-scroll" data-dir="-1" aria-label="Earlier photos">‹</button><div class="ck-photos">${photos}</div><button type="button" class="ck-scroll" data-dir="1" aria-label="More photos">›</button></div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
+  const why = !p.pass && p.passWhy ? `<p class="ck-meta">No pass price found. ${esc(p.passWhy)}</p>` : '';
+  if (!photos && !p.pass && !why) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
+  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${why}${photos ? `<div class="ck-strip"><button type="button" class="ck-scroll" data-dir="-1" aria-label="Earlier photos">‹</button><div class="ck-photos">${photos}</div><button type="button" class="ck-scroll" data-dir="1" aria-label="More photos">›</button></div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
 }
 
 /**
- * Gyms, groceries and restaurants nearby, on a Google map with matching pins.
+ * Gyms and restaurants nearby, on a Google map with matching pins.
  * Falls back to the plain radar drawing when the map image can't load.
  * @param {View} v
  * @returns {string}
@@ -220,7 +221,7 @@ function nearbyView(v) {
   return `<section class="ck-card"><h2>Nearby</h2><div class="ck-near">
       <div class="ck-mapbox"><img class="ck-map" src="${esc(mapSrc(v.location, v.nearby, view))}" alt="Map of the stay (S) and the places nearby" width="640" height="400"><span class="ck-hl" hidden><span class="ck-hl-pin"></span></span><template>${radar(v.location, v.nearby)}</template></div>
       <div class="ck-lists">${lists}</div></div>
-    <p class="sh-note">${routed ? 'Gym and grocery times follow Google\'s walking and driving routes (driving without traffic); restaurant times are rough, straight line plus a third.' : 'Walking times are rough: straight line plus a third.'}${where}${photoNote}</p></section>`;
+    <p class="sh-note">${routed ? 'Gym times follow Google\'s walking and driving routes (driving without traffic); restaurant times are rough, straight line plus a third.' : 'Walking times are rough: straight line plus a third.'}${where}${photoNote}</p></section>`;
 }
 
 /**
@@ -234,7 +235,7 @@ function highlight(row) {
   if (!row || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) { hl.hidden = true; return; }
   hl.style.left = `${x}%`;
   hl.style.top = `${y}%`;
-  hl.dataset.kind = row.closest('.ck-kind')?.className.match(/ck-(gym|grocery|food)\b/)?.[1] ?? '';
+  hl.dataset.kind = row.closest('.ck-kind')?.className.match(/ck-(gym|food)\b/)?.[1] ?? '';
   /** @type {HTMLElement} */ (hl.firstElementChild).textContent = row.dataset.label ?? '';
   hl.hidden = false;
 }
