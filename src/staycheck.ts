@@ -147,8 +147,8 @@ const PLACE_FIELDS = ["id", "displayName", "formattedAddress", "location", "rati
 const NEARBY_FIELDS = ["places.id", "places.displayName", "places.location", "places.rating", "places.userRatingCount", "places.googleMapsUri"];
 /** Extra fields for gyms (Enterprise + Atmosphere SKU, because of reviews): photos, info, website and reviews for pass prices. */
 const GYM_FIELDS = [...NEARBY_FIELDS, "places.photos", "places.editorialSummary", "places.websiteUri", "places.reviews"];
-/** Photos per gym when `GYM_PHOTOS` isn't set (each one is a billed Place Photo call). */
-const DEFAULT_GYM_PHOTOS = 4;
+/** Photos per gym when `GYM_PHOTOS` isn't set: all Google gives (10 at most); each is a billed Place Photo call. */
+const DEFAULT_GYM_PHOTOS = 10;
 /** Gyms whose own website is read for pass prices, nearest first. */
 const GYM_SITES = 3;
 /** Most website text passed on per gym, in characters. */

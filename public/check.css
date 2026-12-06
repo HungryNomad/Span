@@ -68,7 +68,12 @@
 .ck-gym details > summary { cursor: pointer; }
 .ck-gym details[open] > summary { margin-bottom: 6px; }
 .ck-pass { margin: 4px 0 8px; }
-.ck-photos { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
+.ck-strip { position: relative; }
+.ck-photos { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; padding-bottom: 4px; scrollbar-width: thin; }
+.ck-scroll { position: absolute; top: 62px; z-index: 1; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 20px/1 var(--f-display); cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
+.ck-scroll[data-dir="-1"] { left: 4px; }
+.ck-scroll[data-dir="1"] { right: 4px; }
+@media (hover: none) { .ck-scroll { display: none; } }
 .ck-photos figure { margin: 0; flex: 0 0 auto; scroll-snap-align: start; }
 .ck-photos img { height: 160px; width: auto; max-width: 80vw; object-fit: cover; border-radius: 8px; display: block; background: var(--line); }
 .ck-photos figcaption { font: 10.5px var(--f-mono); color: var(--ink-2); margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
