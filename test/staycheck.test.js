@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { checkStay, htmlText, isMatch, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { checkStay, gymPhotos, htmlText, isMatch, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -117,7 +117,8 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.deepEqual(out.nearby.gym.map((p) => p.name), ['gym near', 'gym far']);
     assert.deepEqual(out.notes, []);
     const near = out.nearby.gym[0];
-    assert.equal(near.photos.length, 5, 'every photo Google gives, by default');
+    assert.equal(near.photos.length, 2, 'two photos ahead by default');
+    assert.deepEqual(near.morePhotos.map((p) => p.name), ['places/g/photos/3', 'places/g/photos/4', 'places/g/photos/5'], 'the rest wait for the button');
     assert.deepEqual(near.photos[0], { url: 'https://lh3.googleusercontent.com/1', by: 'Ann', byUrl: 'https://maps.google.com/contrib/1' });
     assert.equal(near.pass.day, '100k VND');
     assert.equal(near.pass.when, '2026-10');
@@ -132,8 +133,8 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
     const near0 = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] !== 'gym');
     assert.ok(gymSearch && near0);
-    // 1 search, 2 nearby, 1 summary, 10 photos, 1 pass read, 2 route matrices (websites aren't listed here, no Gemini so no web search).
-    assert.equal(f.calls.length, 17);
+    // 1 search, 2 nearby, 1 summary, 4 photos, 1 pass read, 2 route matrices (websites aren't listed here, no Gemini so no web search).
+    assert.equal(f.calls.length, 11);
   } finally {
     f.restore();
   }
@@ -204,6 +205,20 @@ test('gym sites: price links, snippets and page text', () => {
   assert.match(priceSnippets(long), /^x .*Drop-in \$15.* y$/);
   assert.ok(priceSnippets(long).length < 400);
   assert.equal(htmlText('<head><meta name="description" content="Gym in Hanoi"><title>t</title></head><script>x()</script><p>Day&nbsp;pass</p>'), 'Gym in Hanoi Day pass');
+});
+
+test('gym photos: the rest load on request, Google photo names only', async () => {
+  const f = fakeFetch((url) => (url.includes('/photos/bad') ? {} : { photoUri: `https://lh3.googleusercontent.com/${url.split('/photos/')[1].split('/')[0]}` }));
+  const ask = (names, env = { GOOGLE_MAPS_API_KEY: 'k' }) => gymPhotos(new Request('https://span.test/api/check/photos', { method: 'POST', body: JSON.stringify({ names }) }), env);
+  try {
+    const out = await (await ask(['places/g/photos/3', 'places/g/photos/bad', 'https://evil.test/x', '../../v1/places'])).json();
+    assert.deepEqual(out.photos, [{ name: 'places/g/photos/3', url: 'https://lh3.googleusercontent.com/3' }], 'a failed photo is left out');
+    assert.equal(f.calls.length, 2, 'only real photo names reach Google');
+    assert.equal((await ask(['nope'])).status, 400);
+    assert.equal((await ask(['places/g/photos/3'], {})).status, 503);
+  } finally {
+    f.restore();
+  }
 });
 
 test('checker: GYM_PHOTOS=0 skips photos', async () => {

@@ -180,6 +180,43 @@ function passView(pass) {
 }
 
 /**
+ * One Google photo with its credit.
+ * @param {{url: string, by?: string, byUrl?: string}} ph
+ * @returns {string}
+ */
+function figure(ph) {
+  return `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`;
+}
+
+/**
+ * Loads a gym's remaining photos into its strip, only when its button is pressed
+ * (each is a billed Google call), and keeps them in the view so a redraw shows them.
+ * @param {HTMLButtonElement} btn The gym's "Load more photos" button.
+ */
+async function loadMorePhotos(btn) {
+  const gym = (view?.nearby?.gym ?? []).find((/** @type {any} */ g) => (g.id ?? g.name) === btn.dataset.gym);
+  const strip = btn.closest('details')?.querySelector('.ck-photos');
+  if (!gym?.morePhotos?.length || !strip) return;
+  btn.disabled = true;
+  btn.textContent = 'Loading photos…';
+  try {
+    const { photos } = await api.gymPhotos(gym.morePhotos.map((/** @type {any} */ ph) => ph.name));
+    const added = photos.flatMap((got) => {
+      const ref = gym.morePhotos.find((/** @type {any} */ ph) => ph.name === got.name);
+      return ref ? [{ url: got.url, by: ref.by, byUrl: ref.byUrl }] : [];
+    });
+    if (!added.length) throw new Error('Google sent no photos');
+    gym.photos = [...(gym.photos ?? []), ...added];
+    delete gym.morePhotos;
+    strip.insertAdjacentHTML('beforeend', added.map(figure).join(''));
+    btn.remove();
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = `Couldn't load photos (${/** @type {Error} */ (e).message}). Try again`;
+  }
+}
+
+/**
  * One gym: a row that opens to its pass prices and Google photos.
  * @param {any} p
  * @param {string} label Its pin on the map.
@@ -187,11 +224,11 @@ function passView(pass) {
  * @returns {string}
  */
 function gymRow(p, label, spot) {
-  const photos = (p.photos ?? []).map((/** @type {any} */ ph) => `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`).join('');
+  const photos = (p.photos ?? []).map(figure).join(''), more = p.morePhotos?.length ?? 0;
   const head = `<span class="ck-pin">${label}</span> ${esc(p.name)} <span class="ck-meta">${travelText(p)} · ${stars(p.rating, p.count)}${p.pass ? ' · pass price' : ''}</span>`;
   const why = !p.pass && p.passWhy ? `<p class="ck-meta">No pass price found. ${esc(p.passWhy)}</p>` : '';
-  if (!photos && !p.pass && !why) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
-  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${why}${photos ? `<div class="ck-strip"><button type="button" class="ck-scroll" data-dir="-1" aria-label="Earlier photos">‹</button><div class="ck-photos">${photos}</div><button type="button" class="ck-scroll" data-dir="1" aria-label="More photos">›</button></div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
+  if (!photos && !more && !p.pass && !why) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
+  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${why}${photos || more ? `<div class="ck-strip"><button type="button" class="ck-scroll" data-dir="-1" aria-label="Earlier photos">‹</button><div class="ck-photos">${photos}</div><button type="button" class="ck-scroll" data-dir="1" aria-label="More photos">›</button></div>` : ''}<p>${more ? `<button type="button" class="btn ck-more" data-gym="${esc(p.id ?? p.name)}">Load ${more} more photo${more > 1 ? 's' : ''}</button> ` : ''}${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
 }
 
 /**
@@ -390,6 +427,8 @@ $('#ck-out').addEventListener('click', (e) => {
   const arrow = /** @type {HTMLElement} */ (e.target).closest('.ck-scroll');
   const strip = arrow?.parentElement?.querySelector('.ck-photos');
   if (arrow && strip) { strip.scrollBy({ left: Number(/** @type {HTMLElement} */ (arrow).dataset.dir) * strip.clientWidth * 0.8, behavior: 'smooth' }); return; }
+  const more = /** @type {HTMLElement} */ (e.target).closest('.ck-more');
+  if (more) { loadMorePhotos(/** @type {HTMLButtonElement} */ (more)); return; }
   const b = /** @type {HTMLElement} */ (e.target).closest('[data-place]');
   if (b) run(/** @type {HTMLElement} */ (b).dataset.place || null);
 });

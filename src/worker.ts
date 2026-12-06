@@ -7,7 +7,7 @@
  * @module
  */
 
-import { checkStay, nearbyMap } from "./staycheck";
+import { checkStay, gymPhotos, nearbyMap } from "./staycheck";
 
 /** Summary row returned by `GET /api/plans`. */
 interface PlanSummary {
@@ -282,6 +282,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["DELETE", /^\/api\/images\/([0-9a-f-]{36})$/, deleteImage],
   ["POST", /^\/api\/check$/, checkStay],
   ["GET", /^\/api\/check\/map$/, nearbyMap],
+  ["POST", /^\/api\/check\/photos$/, gymPhotos],
 ];
 
 export default {
