@@ -108,3 +108,10 @@ export const deleteImage = (id) => call('DELETE', `/images/${encodeURIComponent(
  * @returns {Promise<any>} The checker's answer (see `src/staycheck.ts`).
  */
 export const checkStay = (input) => call('POST', '/check', input);
+
+/**
+ * Loads image addresses for a gym's remaining Google photos (billed per photo, so only on request).
+ * @param {string[]} names Google photo resource names from the check's `morePhotos`.
+ * @returns {Promise<{photos: {name: string, url: string}[]}>}
+ */
+export const gymPhotos = (names) => call('POST', '/check/photos', { names });

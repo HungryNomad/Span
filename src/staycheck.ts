@@ -105,14 +105,23 @@ interface Nearby {
   /** Driving time by Google's routes, without traffic, in minutes. */
   drive?: number;
   photos?: Photo[];
+  /** Google photos not loaded yet, for the "load more" button (names expire, so they aren't saved). */
+  morePhotos?: PhotoRef[];
   pass?: GymPass;
   /** Why no pass price was found, for gyms without one. */
   passWhy?: string;
 }
 
+/** A Google photo by its resource name, with the credit Google asks to show. */
+interface PhotoRef {
+  name: string;
+  by: string;
+  byUrl: string;
+}
+
 /** What the gym search reads beyond {@link Nearby}, for photos and pass prices. */
 interface GymExtra {
-  photoNames: { name: string; by: string; byUrl: string }[];
+  photoNames: PhotoRef[];
   summary: string;
   website: string;
   address: string;
@@ -152,8 +161,10 @@ const PLACE_FIELDS = ["id", "displayName", "formattedAddress", "location", "rati
 const NEARBY_FIELDS = ["places.id", "places.displayName", "places.location", "places.rating", "places.userRatingCount", "places.googleMapsUri"];
 /** Extra fields for gyms (Enterprise + Atmosphere SKU, because of reviews): photos, info, website and reviews for pass prices. */
 const GYM_FIELDS = [...NEARBY_FIELDS, "places.shortFormattedAddress", "places.photos", "places.editorialSummary", "places.websiteUri", "places.reviews"];
-/** Photos per gym when `GYM_PHOTOS` isn't set: all Google gives (10 at most); each is a billed Place Photo call. */
-const DEFAULT_GYM_PHOTOS = 10;
+/** Photos loaded ahead per gym when `GYM_PHOTOS` isn't set; each is a billed Place Photo call, the rest load on a button press. */
+const DEFAULT_GYM_PHOTOS = 2;
+/** A Google photo's resource name, the only kind `POST /api/check/photos` loads. */
+const PHOTO_NAME = /^places\/[\w-]+\/photos\/[\w-]+$/;
 /** Most website text passed on per gym, in characters (the parts around prices first). */
 const MAX_SITE_TEXT = 6000;
 /** Most HTML read from one page, in characters. */
@@ -735,7 +746,8 @@ async function gymExtras(env: Env, gyms: (Nearby & { extra?: GymExtra })[], note
   }
   return gyms.map(({ extra: _e, ...g }, i) => {
     const pics = photos[i].filter((p): p is Photo => !!p), pass = found?.passes.get(i), why = found?.why.get(i);
-    return { ...g, ...(pics.length && { photos: pics }), ...(pass && { pass }), ...(why && { passWhy: why }) };
+    const more = (gyms[i].extra?.photoNames ?? []).slice(per, 10);
+    return { ...g, ...(pics.length && { photos: pics }), ...(more.length && { morePhotos: more }), ...(pass && { pass }), ...(why && { passWhy: why }) };
   });
 }
 
@@ -879,6 +891,24 @@ export async function nearbyMap(req: Request, env: Env): Promise<Response> {
     return json({ error: `Google static map ${res.status}: ${why || "no details"}` }, 502);
   }
   return new Response(res.body, { headers: { "content-type": res.headers.get("content-type")!, "cache-control": "private, max-age=86400" } });
+}
+
+/**
+ * `POST /api/check/photos` with `{names: string[]}`: image addresses for a
+ * gym's remaining Google photos, loaded only when asked for (one billed Place
+ * Photo call each).
+ *
+ * @param req - Request with up to 10 photo resource names.
+ * @param env - Bindings (needs `GOOGLE_MAPS_API_KEY`).
+ * @returns `{photos: {name, url}[]}` for the photos Google gave, in order.
+ */
+export async function gymPhotos(req: Request, env: Env): Promise<Response> {
+  if (!env.GOOGLE_MAPS_API_KEY) return json({ error: "GOOGLE_MAPS_API_KEY is not set" }, 503);
+  const body: any = await req.json().catch(() => null);
+  const names = Array.isArray(body?.names) ? body.names.filter((n: unknown) => typeof n === "string" && PHOTO_NAME.test(n)).slice(0, 10) : [];
+  if (!names.length) return json({ error: "names must list Google photo names" }, 400);
+  const urls = await Promise.all(names.map((n: string) => photoUri(env, n).catch((err) => (console.error("Gym photo", err), ""))));
+  return json({ photos: names.map((name: string, i: number) => ({ name, url: urls[i] })).filter((p: { url: string }) => p.url) });
 }
 
 /**
