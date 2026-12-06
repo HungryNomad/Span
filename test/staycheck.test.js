@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { checkStay, isMatch, metresBetween, nameWords, nearbyMap, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { checkStay, htmlText, isMatch, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -124,18 +124,86 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.equal(out.nearby.gym[1].pass, undefined, 'a gym number that does not exist is dropped');
     assert.ok(!('extra' in near), 'raw extras stay on the server');
     assert.deepEqual([near.walk, near.drive], [5, 2]);
-    assert.deepEqual(out.nearby.grocery.map((p) => p.walk), [15, 20], 'groceries come after gyms in the matrix');
+    assert.equal(out.nearby.grocery, undefined, 'no groceries');
+    assert.match(out.nearby.gym[1].passWhy, /no website/, 'a gym without a price says why');
     assert.equal(out.nearby.food[0].walk, undefined, 'restaurants keep the estimate');
     const llm = f.calls.find((c) => c.url.includes('fireworks') && c.body.response_format.json_schema.name === 'StayCheck');
     assert.match(llm.body.messages[1].content, /Lovely/, 'Google reviews reach the summary');
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
     const near0 = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] !== 'gym');
     assert.ok(gymSearch && near0);
-    // 1 search, 3 nearby, 1 summary, 10 photos, 1 pass read, 2 route matrices (websites aren't listed here).
-    assert.equal(f.calls.length, 18);
+    // 1 search, 2 nearby, 1 summary, 10 photos, 1 pass read, 2 route matrices (websites aren't listed here, no Gemini so no web search).
+    assert.equal(f.calls.length, 17);
   } finally {
     f.restore();
   }
+});
+
+test('gym sites: price pages are followed, social pages skipped, and a web search fills the rest', async () => {
+  const home = '<html><head><title>X</title></head><body><nav><a href="/about">About</a><a href="/bang-gia">Bảng giá</a><a href="https://other.com/pricing">Elsewhere</a></nav><p>Welcome to Iron Gym, the best gym in town with free weights and classes every day of the week for everyone who wants to train hard and stay fit.</p></body></html>';
+  const prices = `<html><body>${'Lorem ipsum dolor sit amet. '.repeat(400)}<table><tr><td>Vé ngày</td><td>80.000đ</td></tr></table></body></html>`;
+  const real = globalThis.fetch, calls = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url), body = init?.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url: u, body });
+    const html = (t) => new Response(t, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    if (u === 'https://irongym.vn/') return html(home);
+    if (u === 'https://irongym.vn/bang-gia') return html(prices);
+    if (u.endsWith(':searchText')) return Response.json({ places: [] });
+    if (u.endsWith(':searchNearby')) return Response.json({ places: body.includedTypes[0] === 'gym' ? [
+      place('Iron Gym', 10.951, 108.2, { websiteUri: 'https://irongym.vn/' }),
+      place('Beach Fit', 10.952, 108.2, { websiteUri: 'https://www.facebook.com/beachfit', shortFormattedAddress: '1 Beach Rd, Mui Ne' }),
+    ] : [] });
+    if (u.includes('computeRouteMatrix')) return Response.json([]);
+    if (body?.tools) return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ gyms: [{ gym: 0, day: '100k VND', week: '', source: 'review', when: '2026-01', quote: 'Day pass 100k (beachfit.vn)' }] }) }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ gyms: [{ gym: 0, day: '80.000đ', week: '', source: 'website', when: '', quote: 'Vé ngày 80.000đ' }] }) }] } }] });
+  };
+  try {
+    const out = await (await checkStay(post({ name: 'X', lat: 10.95, lng: 108.2, placeId: null }), { GOOGLE_MAPS_API_KEY: 'k', GEMINI_API_KEY: 'g', GYM_PHOTOS: '0' })).json();
+    const [iron, beach] = out.nearby.gym;
+    assert.equal(iron.pass.day, '80.000đ');
+    assert.ok(!calls.some((c) => c.url.includes('other.com') || c.url.includes('facebook') || c.url.endsWith('/about')), 'only the price page on the same site is read');
+    const read = calls.find((c) => c.body?.contents && !c.body.tools && /GymPasses|day pass/i.test(c.body.systemInstruction.parts[0].text));
+    assert.match(read.body.contents[0].parts[0].text, /Vé ngày 80\.000đ/, 'the price survives a long page');
+    assert.match(read.body.contents[0].parts[0].text, /Gym 1: Beach Fit/);
+    const search = calls.find((c) => c.body?.tools);
+    assert.deepEqual(search.body.tools, [{ google_search: {} }]);
+    assert.match(search.body.contents[0].parts[0].text, /^Gym 0: Beach Fit, 1 Beach Rd, Mui Ne/, 'only gyms still without a price are searched');
+    assert.deepEqual([beach.pass.day, beach.pass.source, beach.pass.when], ['100k VND', 'web', '2026-01']);
+    assert.deepEqual(out.notes, []);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('gym sites: a refused web search becomes a note that says what to do', async () => {
+  const f = fakeFetch((url, body) => {
+    if (url.endsWith(':searchNearby')) return { places: body.includedTypes[0] === 'gym' ? [place('Gym', 10.951, 108.2, { reviews: [{ rating: 4, text: { text: 'Open 24 hours' }, publishTime: '2026-10-02T00:00:00Z' }] })] : [] };
+    if (url.includes('computeRouteMatrix')) return [];
+    if (body?.tools) return { error: { message: 'Search grounding is not available' } };
+    return { candidates: [{ content: { parts: [{ text: '{"gyms":[]}' }] } }] };
+  });
+  try {
+    const out = await (await checkStay(post({ name: 'X', lat: 10.95, lng: 108.2, placeId: null }), { GOOGLE_MAPS_API_KEY: 'k', GEMINI_API_KEY: 'g' })).json();
+    assert.match(out.notes.join(' '), /Web search for gym pass prices failed: .*billing.*GYM_WEB_SEARCH=off/);
+    assert.match(out.nearby.gym[0].passWhy, /no website/);
+    const off = fakeFetch((url, body) => (url.endsWith(':searchNearby') ? { places: body.includedTypes[0] === 'gym' ? [place('Gym', 10.951, 108.2)] : [] } : url.includes('computeRouteMatrix') ? [] : { candidates: [{ content: { parts: [{ text: '{"gyms":[]}' }] } }] }));
+    await checkStay(post({ name: 'X', lat: 10.95, lng: 108.2, placeId: null }), { GOOGLE_MAPS_API_KEY: 'k', GEMINI_API_KEY: 'g', GYM_WEB_SEARCH: 'off' });
+    assert.ok(!off.calls.some((c) => c.body?.tools), 'GYM_WEB_SEARCH=off skips it');
+    off.restore();
+  } finally {
+    f.restore();
+  }
+});
+
+test('gym sites: price links, snippets and page text', () => {
+  const links = priceLinks({ url: 'https://www.g.com/', html: '<a href="/blog">Blog</a><a href="/membership">Join</a><a href="https://g.com/day-pass#x">Day pass</a><a href="/logo.png">Pricing</a>' });
+  assert.deepEqual(links, ['https://g.com/day-pass', 'https://www.g.com/membership']);
+  assert.equal(priceSnippets('nothing here'), 'nothing here');
+  const long = `${'x '.repeat(5000)}Drop-in $15 ${'y '.repeat(5000)}`;
+  assert.match(priceSnippets(long), /^x .*Drop-in \$15.* y$/);
+  assert.ok(priceSnippets(long).length < 400);
+  assert.equal(htmlText('<head><meta name="description" content="Gym in Hanoi"><title>t</title></head><script>x()</script><p>Day&nbsp;pass</p>'), 'Gym in Hanoi Day pass');
 });
 
 test('checker: GYM_PHOTOS=0 skips photos', async () => {
@@ -156,7 +224,7 @@ test('static map: stay pin, labelled pins per kind, walking rings; the key stays
   const markers = q.getAll('markers');
   assert.match(markers[0], /label:S\|10\.95000,108\.20000$/);
   assert.match(markers[1], /color:0x2F6FDB\|label:1\|10\.95100,108\.20000$/);
-  assert.match(markers[2], /label:G\|/);
+  assert.match(markers[2], /label:A\|/);
   assert.equal(q.getAll('path').length, 1, 'one 5-minute ring when everything is close');
   const f = fakeFetch(() => ({}));
   globalThis.fetch = async (url) => { f.calls.push({ url: String(url) }); return new Response('png', { headers: { 'content-type': 'image/png' } }); };
@@ -240,10 +308,10 @@ test('checker: a far-off or generic Google hit is offered, not assumed', async (
 
 test('map view: fits the stay and every pin, and places them where Google will', () => {
   const at = { lat: 10.95, lng: 108.2 };
-  const nearby = { gym: [{ location: { lat: 10.958, lng: 108.21 } }], grocery: [{ lat: 10.944, lng: 108.195 }], food: [] };
+  const nearby = { gym: [{ location: { lat: 10.958, lng: 108.21 } }], food: [{ lat: 10.944, lng: 108.195 }] };
   const view = mapView(at, nearby);
   assert.ok(view.zoom >= 13 && view.zoom <= 17, `zoom ${view.zoom}`);
-  for (const p of [at, nearby.gym[0].location, nearby.grocery[0]]) {
+  for (const p of [at, nearby.gym[0].location, nearby.food[0]]) {
     const { x, y } = mapSpot(view, p);
     assert.ok(x > 0.03 && x < 0.97 && y > 0.08 && y < 0.97, `inside: ${x}, ${y}`);
   }

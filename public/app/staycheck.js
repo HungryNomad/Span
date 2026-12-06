@@ -8,7 +8,7 @@
  * @module
  */
 
-/** @typedef {'gym' | 'grocery' | 'food'} NearbyKind */
+/** @typedef {'gym' | 'food'} NearbyKind */
 
 /**
  * A place near a stay.
@@ -22,23 +22,24 @@
  * @property {number} [walk] Walking time by Google's routes, in minutes.
  * @property {number} [drive] Driving time by Google's routes (no traffic), in minutes.
  * @property {GymPass} [pass] Day or week pass prices found for a gym.
+ * @property {string} [passWhy] Why a gym has no pass price.
  * @property {number} lat
  * @property {number} lng
  */
 
 /**
- * Gym pass prices the LLM found in reviews, Google's info or the gym's site.
+ * Gym pass prices the LLM found in reviews, Google's info, the gym's site or a web search.
  * Unverified: shown with where they came from.
  * @typedef {object} GymPass
  * @property {string} day Day pass price as written, or ''.
  * @property {string} week Week pass price as written, or ''.
- * @property {'review' | 'website' | 'google'} source
+ * @property {'review' | 'website' | 'google' | 'web'} source
  * @property {string} when Month of the review, `YYYY-MM`, or ''.
  * @property {string} quote The words the price comes from.
  */
 
 /** Static map pin labels per kind, in list order (matches the Worker's `MAP_MARKS`). */
-export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123456', grocery: 'ABCDEF', food: 'GHJKLMNP' });
+export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123456', food: 'ABCDEFGH' });
 
 /**
  * One problem guests report.
@@ -76,7 +77,7 @@ export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123
  */
 
 /** Nearby lists: key, heading and one-word label, in display order. */
-export const KINDS = /** @type {[NearbyKind, string, string][]} */ ([['gym', 'Gyms', 'gym'], ['grocery', 'Groceries', 'grocery'], ['food', 'Restaurants', 'restaurant']]);
+export const KINDS = /** @type {[NearbyKind, string, string][]} */ ([['gym', 'Gyms', 'gym'], ['food', 'Restaurants', 'restaurant']]);
 
 /** Most nearby places kept per kind on a saved check. */
 const KEEP = 5;
@@ -259,7 +260,7 @@ function normPass(v) {
   const day = str(v?.day, 40), week = str(v?.week, 40);
   if (!day && !week) return undefined;
   return {
-    day, week, source: ['review', 'website', 'google'].includes(v.source) ? v.source : 'review',
+    day, week, source: ['review', 'website', 'google', 'web'].includes(v.source) ? v.source : 'review',
     when: /^\d{4}-\d{2}$/.test(v.when) ? v.when : '', quote: str(v.quote, 200),
   };
 }
@@ -386,6 +387,7 @@ export function normCheck(r) {
           ...(num(p.walk, 0) > 0 && { walk: Math.round(p.walk) }),
           ...(num(p.drive, 0) > 0 && { drive: Math.round(p.drive) }),
           ...(normPass(p.pass) && { pass: normPass(p.pass) }),
+          ...(!normPass(p.pass) && str(p.passWhy, 1) && { passWhy: str(p.passWhy, 200) }),
         }] : [];
       }).sort((/** @type {NearPlace} */ a, /** @type {NearPlace} */ b) => a.metres - b.metres).slice(0, KEEP),
     ])));
@@ -394,7 +396,7 @@ export function normCheck(r) {
 }
 
 /**
- * The nearest place of each kind, as short text: "gym 4 min · grocery 2 min".
+ * The nearest place of each kind, as short text: "gym 4 min · restaurant 2 min".
  * @param {StayCheck} check
  * @returns {string}
  */
