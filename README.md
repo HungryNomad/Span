@@ -101,7 +101,7 @@ Workers & Pages → `span` → Settings → Variables and Secrets → Add (type 
   - Place Photos: up to 4 per gym, 6 gyms, so up to 24 ($7 per 1,000 after 1,000 free a month, about 40 checks). Set `GYM_PHOTOS` (plain variable, 0 to 10) to change the number per gym.
   - Routes: one walking and one driving Route Matrix for up to 12 gyms and groceries, so up to 24 elements ($5 per 1,000 after 10,000 free).
   - Maps Static API: one image each time a check is shown ($2 per 1,000 after 10,000 free). Without it the page falls back to a plain drawing.
-- `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-2.5-flash-lite`, which has a free tier. When it's set, Gemini is used even if Fireworks is too.
+- `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-3.5-flash-lite`. When it's set, Gemini is used even if Fireworks is too.
 - `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary, used when there's no Gemini key. One of the two is enough. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
 
 Without them the page still runs and says which one is missing. For local development put them in `.dev.vars`.

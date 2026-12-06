@@ -192,7 +192,7 @@ test('checker: Gemini sums up when its key is set, even beside Fireworks', async
     assert.equal(out.summary.verdict, 'Noisy at night.');
     assert.ok(!f.calls.some((c) => c.url.includes('fireworks')), 'Fireworks is not called');
     const llm = f.calls.find((c) => c.url.includes('generativelanguage'));
-    assert.match(llm.url, /models\/gemini-2\.5-flash-lite:generateContent$/);
+    assert.match(llm.url, /models\/gemini-3\.5-flash-lite:generateContent$/);
     assert.equal(llm.body.generationConfig.responseMimeType, 'application/json');
     assert.ok(llm.body.generationConfig.responseJsonSchema.properties.issues, 'the schema is sent');
     assert.match(llm.body.contents[0].parts[0].text, /Dua Homestay/);
