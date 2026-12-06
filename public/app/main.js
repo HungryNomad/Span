@@ -601,6 +601,15 @@ $('#plan-delete').addEventListener('click', async () => {
 });
 
 // Flush a pending save if the tab is hidden or closed mid-edit.
+// The stay checker (another tab, or this one before Back) saved a check onto a stay: take it in without touching other edits.
+new BroadcastChannel('span').addEventListener('message', async ({ data }) => {
+  if (!planId || data?.plan !== planId) return;
+  const fresh = byId(normalize((await api.getPlan(planId)).body), data.item), it = byId(app.doc, data.item);
+  if (!fresh || !it) return;
+  it.check = fresh.check;
+  it.links = fresh.links;
+  renderAll();
+});
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) save(true); });
 // Keep the timeline and chart sized to the window; switch phone/desktop behavior.
 let resizeRaf = 0;

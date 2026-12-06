@@ -282,3 +282,12 @@ span.cal-bar { cursor: default; }
 .st-trip em { font: normal 600 13px var(--f-mono); }
 .st-trip.on { background: color-mix(in srgb, var(--c) 15%, var(--surface)); border-color: var(--c); }
 @media (max-width: 520px) { .st-margin { float: none; display: block; margin: 0 0 8px; text-align: left; } .st-stub { width: 100%; margin: 12px 0; grid-template-columns: auto auto auto; } .st-det { grid-column: 1 / -1; border-left: 0; padding-left: 0; } }
+
+/* Stay check summary in the detail sheet */
+.sh-check { margin: 0 0 6px; font-size: 14px; }
+.sev-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 4px; }
+.sev-chip { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.sev-chip.sev-high { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.sev-chip.sev-medium { background: color-mix(in srgb, var(--c-orange) 16%, transparent); color: var(--c-orange); }
+.sh-sec .sh-note a { color: var(--ink); font-weight: 600; }
+.stay-check { text-decoration: none; color: var(--ink); }

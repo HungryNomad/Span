@@ -101,3 +101,10 @@ export async function uploadImage(full, thumb) {
  * @returns {Promise<null>}
  */
 export const deleteImage = (id) => call('DELETE', `/images/${encodeURIComponent(id)}`);
+
+/**
+ * Runs the stay checker on a listing: Google match, review summary, nearby places.
+ * @param {object} input What was read off the listing (`url`, `name`, `area`, `text`, `ld`, `lat`, `lng`, `placeId`, `months`).
+ * @returns {Promise<any>} The checker's answer (see `src/staycheck.ts`).
+ */
+export const checkStay = (input) => call('POST', '/check', input);

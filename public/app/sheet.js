@@ -14,6 +14,7 @@ import {
 } from './model.js';
 import { isUnpriced, peopleOf, unpricedIn, whoOf } from './checks.js';
 import { missingMoves, moveParent, pastWindows } from './places.js';
+import { nearestText } from './staycheck.js';
 import { forkOf } from './trip.js';
 import { $, esc, heat } from './ui.js';
 
@@ -269,8 +270,25 @@ function itemView(app, it) {
       + (c?.overlaps.length ? `<p class="sh-actions"><button class="btn" data-fixovl="${esc(it.id)}">Fix double booking</button></p>` : '') + moveWarn +
       `<div class="steps">${toggle}${it.len !== undefined ? `<button data-set="${esc(it.id)}:${it.len - step}" ${it.len <= mn ? 'disabled' : ''}>One ${UNIT_WORDS[it.unit][0]} shorter</button><button data-set="${esc(it.id)}:${it.len + step}" ${it.len >= mx ? 'disabled' : ''}>One ${UNIT_WORDS[it.unit][0]} longer</button>` : ''}${starts}</div>` +
       it.costs.filter((l) => l.type === 'date' && l.route).map((l) => nearby(doc, /** @type {string} */ (l.route), Math.floor(p.start))).join('') +
-      linksView(it) + picturesView(it) + inside + actions,
+      checkView(app, it) + linksView(it) + picturesView(it) + inside + actions,
   };
+}
+
+/**
+ * A stay's saved check (verdict, issues, nearest gym, grocery and
+ * restaurant) with a link to the checker, or just the link.
+ * @param {App} app
+ * @param {Item} it
+ * @returns {string} HTML; empty for anything but a stay in a saved plan.
+ */
+function checkView(app, it) {
+  if (!app.planId || typeOf(it) !== 'stay') return '';
+  const href = `/check?plan=${encodeURIComponent(app.planId)}&item=${encodeURIComponent(it.id)}`, c = it.check, s = c?.summary;
+  if (!c) return `<div class="sh-sec"><div class="nb-h">Stay check</div><p class="sh-note">Recent reviews, red flags and what's within walking distance. <a href="${href}">Check this stay</a></p></div>`;
+  const chips = (s?.issues ?? []).slice(0, 4).map((i) => `<span class="sev-chip sev-${esc(i.severity)}" title="${esc(i.detail)}">${esc(i.topic)}</span>`).join('');
+  const near = nearestText(c);
+  return `<div class="sh-sec"><div class="nb-h">Stay check · ${esc(c.at)}</div>${s ? `<p class="sh-check">${esc(s.verdict)}</p>` : ''}${chips ? `<div class="sev-chips">${chips}</div>` : ''}`
+    + `<p class="sh-note">${c.google ? `Google ${c.google.rating ? `${c.google.rating.toFixed(1)}★ (${c.google.count})` : 'match'}. ` : ''}${near ? `Nearest: ${esc(near)}. ` : ''}<a href="${href}">Open the check</a></p></div>`;
 }
 
 /**
