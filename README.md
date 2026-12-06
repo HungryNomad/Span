@@ -36,7 +36,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `public/app/lanes.js` | Lanes view (main); `calendar.js`, `routemap.js`, `cards.js`, `story.js` the other views; `timeline.js` + `compare.js` the Zoom view; styles for the new views in `public/views.css` |
 | `public/app/images.js` | Resizes pictures in the browser before upload |
 | `public/check.html`, `public/app/check.js` | The stay checker page; `public/app/staycheck.js` holds its bookmarklet, link parsing and the saved check (pure, unit-tested) |
-| `src/staycheck.ts` | `POST /api/check`: Google Places match, Fireworks review summary, nearby places |
+| `src/staycheck.ts` | `POST /api/check`: Google Places match, Gemini or Fireworks review summary, nearby places |
 | `test/` | `node --test` unit tests for the model, trips and places |
 | `docs/mockups.html` | The UI directions (mockups) |
 
@@ -96,7 +96,8 @@ Every push to `main` then migrates D1 and deploys. If the migration step fails w
 Workers & Pages → `span` → Settings → Variables and Secrets → Add (type **Secret**):
 
 - `GOOGLE_MAPS_API_KEY`: a Google Cloud key with **Places API (New)** enabled (restrict the key to that API). Each check makes one Text Search with reviews (Enterprise + Atmosphere SKU) and three Nearby Searches (Enterprise SKU); each SKU has 1,000 free calls a month.
-- `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
+- `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-2.5-flash-lite`, which has a free tier. When it's set, Gemini is used even if Fireworks is too.
+- `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary, used when there's no Gemini key. One of the two is enough. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
 
 Without them the page still runs and says which one is missing. For local development put them in `.dev.vars`.
 
