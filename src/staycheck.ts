@@ -658,10 +658,15 @@ function ringPath(at: LatLng, metres: number): string {
  *
  * @param at - The stay.
  * @param points - Places by kind, in list order.
+ * @param view - Centre and zoom chosen by the page (so it knows where pins land); Google fits the map without it.
  * @returns Query string for {@link STATIC_MAP}.
  */
-export function staticMapQuery(at: LatLng, points: Partial<Record<NearbyKind, LatLng[]>>): string {
+export function staticMapQuery(at: LatLng, points: Partial<Record<NearbyKind, LatLng[]>>, view?: LatLng & { zoom: number }): string {
   const q = new URLSearchParams({ size: "640x400", scale: "2", maptype: "roadmap" });
+  if (view) {
+    q.set("center", `${view.lat.toFixed(5)},${view.lng.toFixed(5)}`);
+    q.set("zoom", String(view.zoom));
+  }
   q.append("markers", `color:0x1F2933|label:S|${at.lat.toFixed(5)},${at.lng.toFixed(5)}`);
   for (const kind of Object.keys(MAP_MARKS) as NearbyKind[]) {
     const { color, labels } = MAP_MARKS[kind];
@@ -688,7 +693,7 @@ const readPoints = (s: string | null): LatLng[] =>
     .map(([lat, lng]) => ({ lat, lng }));
 
 /**
- * `GET /api/check/map?at=lat,lng&gym=…&grocery=…&food=…`: the nearby map as
+ * `GET /api/check/map?at=lat,lng&gym=…&grocery=…&food=…[&center=lat,lng&zoom=n]`: the nearby map as
  * a PNG from Google's Static Maps API, so the key never reaches the browser.
  *
  * @param req - Request with the points in its query.
@@ -700,7 +705,9 @@ export async function nearbyMap(req: Request, env: Env): Promise<Response> {
   const u = new URL(req.url), [at] = readPoints(u.searchParams.get("at"));
   if (!at) return json({ error: "at=lat,lng is required" }, 400);
   const points = Object.fromEntries((Object.keys(MAP_MARKS) as NearbyKind[]).map((k) => [k, readPoints(u.searchParams.get(k))]));
-  const res = await fetch(`${STATIC_MAP}?${staticMapQuery(at, points)}&key=${encodeURIComponent(env.GOOGLE_MAPS_API_KEY)}`, {
+  const [centre] = readPoints(u.searchParams.get("center")), zoom = Number(u.searchParams.get("zoom"));
+  const view = centre && Number.isInteger(zoom) && zoom >= 1 && zoom <= 20 ? { ...centre, zoom } : undefined;
+  const res = await fetch(`${STATIC_MAP}?${staticMapQuery(at, points, view)}&key=${encodeURIComponent(env.GOOGLE_MAPS_API_KEY)}`, {
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) {

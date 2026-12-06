@@ -10,7 +10,7 @@
  */
 import * as api from './api.js';
 import { byId, MAX_LINKS, normalize } from './model.js';
-import { bookmarklet, decodeImport, fromLink, KINDS, MAP_LABELS, mapSrc, normCheck, travelText } from './staycheck.js';
+import { bookmarklet, decodeImport, fromLink, KINDS, MAP_LABELS, mapSpot, mapSrc, mapView, normCheck, travelText } from './staycheck.js';
 import { $, esc } from './ui.js';
 
 /** @typedef {import('./staycheck.js').StayCheck} StayCheck */
@@ -183,13 +183,14 @@ function passView(pass) {
  * One gym: a row that opens to its pass prices and Google photos.
  * @param {any} p
  * @param {string} label Its pin on the map.
+ * @param {string} spot Its `data-spot` attribute (where its pin is).
  * @returns {string}
  */
-function gymRow(p, label) {
+function gymRow(p, label, spot) {
   const photos = (p.photos ?? []).map((/** @type {any} */ ph) => `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`).join('');
   const head = `<span class="ck-pin">${label}</span> ${esc(p.name)} <span class="ck-meta">${travelText(p)} · ${stars(p.rating, p.count)}${p.pass ? ' · pass price' : ''}</span>`;
-  if (!photos && !p.pass) return `<li class="ck-gym">${head} ${out(p.url, '↗')}</li>`;
-  return `<li class="ck-gym"><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-photos">${photos}</div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
+  if (!photos && !p.pass) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
+  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-photos">${photos}</div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
 }
 
 /**
@@ -200,9 +201,16 @@ function gymRow(p, label) {
  */
 function nearbyView(v) {
   if (!v.nearby || !v.location) return '';
+  const view = mapView(v.location, v.nearby);
   const lists = KINDS.map(([k, head]) => {
     const labels = MAP_LABELS[k];
-    const rows = (v.nearby?.[k] ?? []).map((p, i) => (k === 'gym' ? gymRow(p, labels[i] ?? '') : `<li><span class="ck-pin">${labels[i] ?? ''}</span> ${out(p.url, esc(p.name))} <span class="ck-meta">${k === 'food' ? `${p.minutes} min walk` : travelText(p)} · ${stars(p.rating, p.count)}</span></li>`)).join('');
+    /** Where a row's pin sits on the map, for the hover highlight. */
+    const spotOf = (/** @type {any} */ p, /** @type {number} */ i) => {
+      if (!labels[i]) return '';
+      const { x, y } = mapSpot(view, p.location ?? p);
+      return ` data-spot="${(x * 100).toFixed(2)},${(y * 100).toFixed(2)}" data-label="${labels[i]}"`;
+    };
+    const rows = (v.nearby?.[k] ?? []).map((p, i) => (k === 'gym' ? gymRow(p, labels[i] ?? '', spotOf(p, i)) : `<li${spotOf(p, i)}><span class="ck-pin">${labels[i] ?? ''}</span> ${out(p.url, esc(p.name))} <span class="ck-meta">${k === 'food' ? `${p.minutes} min walk` : travelText(p)} · ${stars(p.rating, p.count)}</span></li>`)).join('');
     return `<div class="ck-kind ck-${k}"><h3><span class="ck-dot" style="background:${KIND_COLOR[/** @type {'gym'} */ (k)]}"></span>${head}</h3>${rows ? `<ol>${rows}</ol>` : '<p class="sh-note">None found nearby.</p>'}</div>`;
   }).join('');
   const where = v.location.source === 'listing' ? ' The map spot is the listing\'s own, which can be a few hundred metres off.' : '';
@@ -210,9 +218,25 @@ function nearbyView(v) {
   const gyms = v.nearby.gym ?? [];
   const photoNote = v.saved && gyms.length && !gyms.some((p) => p.photos) ? ' Run the check again to see gym photos.' : '';
   return `<section class="ck-card"><h2>Nearby</h2><div class="ck-near">
-      <div class="ck-mapbox"><img class="ck-map" src="${esc(mapSrc(v.location, v.nearby))}" alt="Map of the stay (S) and the places nearby" width="640" height="400"><template>${radar(v.location, v.nearby)}</template></div>
+      <div class="ck-mapbox"><img class="ck-map" src="${esc(mapSrc(v.location, v.nearby, view))}" alt="Map of the stay (S) and the places nearby" width="640" height="400"><span class="ck-hl" hidden><span class="ck-hl-pin"></span></span><template>${radar(v.location, v.nearby)}</template></div>
       <div class="ck-lists">${lists}</div></div>
     <p class="sh-note">${routed ? 'Gym and grocery times follow Google\'s walking and driving routes (driving without traffic); restaurant times are rough, straight line plus a third.' : 'Walking times are rough: straight line plus a third.'}${where}${photoNote}</p></section>`;
+}
+
+/**
+ * Shows a big pin over a place's spot on the map, or hides it.
+ * @param {HTMLElement | null} row A list row with `data-spot`, or null to hide.
+ */
+function highlight(row) {
+  const hl = /** @type {HTMLElement | null} */ (document.querySelector('.ck-hl'));
+  if (!hl) return;
+  const [x, y] = (row?.dataset.spot ?? '').split(',').map(Number);
+  if (!row || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) { hl.hidden = true; return; }
+  hl.style.left = `${x}%`;
+  hl.style.top = `${y}%`;
+  hl.dataset.kind = row.closest('.ck-kind')?.className.match(/ck-(gym|grocery|food)\b/)?.[1] ?? '';
+  /** @type {HTMLElement} */ (hl.firstElementChild).textContent = row.dataset.label ?? '';
+  hl.hidden = false;
 }
 
 /**
@@ -355,6 +379,11 @@ field('url').addEventListener('change', () => {
   $('#ck-src').hidden = true;
   guessFrom(field('url').value);
 });
+// Hovering (or focusing) a place in the lists makes its pin stand out on the map.
+for (const type of ['mouseover', 'focusin']) {
+  $('#ck-out').addEventListener(type, (e) => highlight(/** @type {HTMLElement} */ (e.target).closest('.ck-kind [data-spot]')));
+}
+$('#ck-out').addEventListener('mouseleave', () => highlight(null));
 $('#ck-out').addEventListener('click', (e) => {
   const b = /** @type {HTMLElement} */ (e.target).closest('[data-place]');
   if (b) run(/** @type {HTMLElement} */ (b).dataset.place || null);

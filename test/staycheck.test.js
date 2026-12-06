@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
 import { checkStay, isMatch, metresBetween, nameWords, nearbyMap, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
-const { mapSrc, normCheck, travelText } = S;
+const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
  * Gzips and URL-safe base64-encodes JSON the way the bookmarklet does.
@@ -236,4 +236,23 @@ test('checker: a far-off or generic Google hit is offered, not assumed', async (
   } finally {
     f.restore();
   }
+});
+
+test('map view: fits the stay and every pin, and places them where Google will', () => {
+  const at = { lat: 10.95, lng: 108.2 };
+  const nearby = { gym: [{ location: { lat: 10.958, lng: 108.21 } }], grocery: [{ lat: 10.944, lng: 108.195 }], food: [] };
+  const view = mapView(at, nearby);
+  assert.ok(view.zoom >= 13 && view.zoom <= 17, `zoom ${view.zoom}`);
+  for (const p of [at, nearby.gym[0].location, nearby.grocery[0]]) {
+    const { x, y } = mapSpot(view, p);
+    assert.ok(x > 0.03 && x < 0.97 && y > 0.08 && y < 0.97, `inside: ${x}, ${y}`);
+  }
+  const c = mapSpot(view, view);
+  assert.ok(Math.abs(c.x - 0.5) < 1e-9 && Math.abs(c.y - 0.5) < 1e-9);
+  // One zoom level up doubles the distance in pixels: 256 px across 360 degrees at zoom 0.
+  const east = mapSpot({ ...view, zoom: 0 }, { lat: view.lat, lng: view.lng + 360 / 256 });
+  assert.ok(Math.abs((east.x - 0.5) * 640 - 1) < 1e-6);
+  assert.match(mapSrc(at, nearby, view), /center=[\d.]+%2C[\d.]+&zoom=\d+/);
+  const q = new URLSearchParams(staticMapQuery(at, {}, view));
+  assert.equal(q.get('zoom'), String(view.zoom));
 });
