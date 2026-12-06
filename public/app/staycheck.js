@@ -272,19 +272,77 @@ function normPass(v) {
  */
 export const travelText = (p) => [p.walk ? `${p.walk} min walk` : `~${p.minutes} min walk`, p.drive ? `${p.drive} min drive` : ''].filter(Boolean).join(' · ');
 
+/** Static map size in CSS pixels (the Worker asks Google for it at scale 2). */
+export const MAP_SIZE = /** @type {const} */ ({ w: 640, h: 400 });
+
+/**
+ * A point's position in Web Mercator world pixels at a zoom level.
+ * @param {{lat: number, lng: number}} p
+ * @param {number} zoom
+ * @returns {[number, number]}
+ */
+function worldPx(p, zoom) {
+  const size = 256 * 2 ** zoom, s = Math.sin(Math.max(-85, Math.min(85, p.lat)) * Math.PI / 180);
+  return [(p.lng + 180) / 360 * size, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size];
+}
+
+/**
+ * The places' points (in list order, as many as have pins) by kind.
+ * @param {Partial<Record<NearbyKind, {lat?: number, lng?: number, location?: {lat: number, lng: number}}[]>>} nearby
+ * @returns {Record<NearbyKind, {lat: number, lng: number}[]>}
+ */
+function pinPoints(nearby) {
+  return /** @type {Record<NearbyKind, {lat: number, lng: number}[]>} */ (Object.fromEntries(KINDS.map(([k]) => [k,
+    (nearby[k] ?? []).slice(0, MAP_LABELS[k].length).map((p) => latLng(p.location ?? p)).filter((p) => !!p)])));
+}
+
+/**
+ * Centre and zoom that fit the stay, its pins and its five-minute ring in the
+ * static map with some margin, so the page knows where each pin lands.
+ * @param {{lat: number, lng: number}} at
+ * @param {Partial<Record<NearbyKind, any[]>>} nearby
+ * @returns {{lat: number, lng: number, zoom: number}}
+ */
+export function mapView(at, nearby) {
+  const ring = 5 * 80 / 1.3, dLat = ring / 110_540, dLng = ring / (111_320 * Math.cos(at.lat * Math.PI / 180));
+  const pts = [at, { lat: at.lat + dLat, lng: at.lng + dLng }, { lat: at.lat - dLat, lng: at.lng - dLng }, ...Object.values(pinPoints(nearby)).flat()];
+  const lats = pts.map((p) => p.lat), lngs = pts.map((p) => p.lng);
+  const centre = { lat: (Math.min(...lats) + Math.max(...lats)) / 2, lng: (Math.min(...lngs) + Math.max(...lngs)) / 2 };
+  let zoom = 18;
+  for (; zoom > 2; zoom--) {
+    const xy = pts.map((p) => worldPx(p, zoom)), xs = xy.map((q) => q[0]), ys = xy.map((q) => q[1]);
+    // Room for pin heads above the top point and a margin all round.
+    if (Math.max(...xs) - Math.min(...xs) <= MAP_SIZE.w - 60 && Math.max(...ys) - Math.min(...ys) <= MAP_SIZE.h - 80) break;
+  }
+  // Nudge the centre down a little so the pins at the top keep their heads.
+  const [cx, cy] = worldPx(centre, zoom), size = 256 * 2 ** zoom, y = cy - 10;
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / size))) * 180 / Math.PI;
+  return { lat, lng: cx / size * 360 - 180, zoom };
+}
+
+/**
+ * Where a point lands on the static map, as fractions of its width and height.
+ * @param {{lat: number, lng: number, zoom: number}} view From {@link mapView}.
+ * @param {{lat: number, lng: number}} p
+ * @returns {{x: number, y: number}}
+ */
+export function mapSpot(view, p) {
+  const [cx, cy] = worldPx(view, view.zoom), [px, py] = worldPx(p, view.zoom);
+  return { x: 0.5 + (px - cx) / MAP_SIZE.w, y: 0.5 + (py - cy) / MAP_SIZE.h };
+}
+
 /**
  * The address of the Worker's static map of the nearby places.
  * @param {{lat: number, lng: number}} at The stay.
  * @param {Partial<Record<NearbyKind, {lat?: number, lng?: number, location?: {lat: number, lng: number}}[]>>} nearby
+ * @param {{lat: number, lng: number, zoom: number}} [view] Centre and zoom; Google fits the map itself without it.
  * @returns {string}
  */
-export function mapSrc(at, nearby) {
+export function mapSrc(at, nearby, view) {
   const ll = (/** @type {{lat: number, lng: number}} */ p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
   const q = new URLSearchParams({ at: ll(at) });
-  for (const [k] of KINDS) {
-    const pts = (nearby[k] ?? []).slice(0, MAP_LABELS[k].length).map((p) => latLng(p.location ?? p)).filter((p) => !!p);
-    if (pts.length) q.set(k, pts.map((p) => ll(/** @type {{lat: number, lng: number}} */ (p))).join('|'));
-  }
+  if (view) { q.set('center', ll(view)); q.set('zoom', String(view.zoom)); }
+  for (const [k, pts] of Object.entries(pinPoints(nearby))) if (pts.length) q.set(k, pts.map(ll).join('|'));
   return `/api/check/map?${q}`;
 }
 
