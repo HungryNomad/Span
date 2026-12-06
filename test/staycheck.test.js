@@ -117,7 +117,7 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.deepEqual(out.nearby.gym.map((p) => p.name), ['gym near', 'gym far']);
     assert.deepEqual(out.notes, []);
     const near = out.nearby.gym[0];
-    assert.equal(near.photos.length, 4, 'four photos per gym by default');
+    assert.equal(near.photos.length, 5, 'every photo Google gives, by default');
     assert.deepEqual(near.photos[0], { url: 'https://lh3.googleusercontent.com/1', by: 'Ann', byUrl: 'https://maps.google.com/contrib/1' });
     assert.equal(near.pass.day, '100k VND');
     assert.equal(near.pass.when, '2026-10');
@@ -131,8 +131,8 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
     const near0 = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] !== 'gym');
     assert.ok(gymSearch && near0);
-    // 1 search, 3 nearby, 1 summary, 8 photos, 1 pass read, 2 route matrices (websites aren't listed here).
-    assert.equal(f.calls.length, 16);
+    // 1 search, 3 nearby, 1 summary, 10 photos, 1 pass read, 2 route matrices (websites aren't listed here).
+    assert.equal(f.calls.length, 18);
   } finally {
     f.restore();
   }

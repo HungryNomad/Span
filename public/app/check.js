@@ -190,7 +190,7 @@ function gymRow(p, label, spot) {
   const photos = (p.photos ?? []).map((/** @type {any} */ ph) => `<figure><img src="${esc(ph.url)}" alt="" decoding="async">${ph.by ? `<figcaption>${out(ph.byUrl, esc(ph.by))}</figcaption>` : ''}</figure>`).join('');
   const head = `<span class="ck-pin">${label}</span> ${esc(p.name)} <span class="ck-meta">${travelText(p)} · ${stars(p.rating, p.count)}${p.pass ? ' · pass price' : ''}</span>`;
   if (!photos && !p.pass) return `<li class="ck-gym"${spot}>${head} ${out(p.url, '↗')}</li>`;
-  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-photos">${photos}</div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
+  return `<li class="ck-gym"${spot}><details><summary>${head}</summary>${passView(p.pass)}${photos ? `<div class="ck-strip"><button type="button" class="ck-scroll" data-dir="-1" aria-label="Earlier photos">‹</button><div class="ck-photos">${photos}</div><button type="button" class="ck-scroll" data-dir="1" aria-label="More photos">›</button></div>` : ''}<p>${out(p.url, 'Open on Google Maps ↗')}</p></details></li>`;
 }
 
 /**
@@ -385,6 +385,10 @@ for (const type of ['mouseover', 'focusin']) {
 }
 $('#ck-out').addEventListener('mouseleave', () => highlight(null));
 $('#ck-out').addEventListener('click', (e) => {
+  // The arrows beside a gym's photos scroll the strip most of a width at a time.
+  const arrow = /** @type {HTMLElement} */ (e.target).closest('.ck-scroll');
+  const strip = arrow?.parentElement?.querySelector('.ck-photos');
+  if (arrow && strip) { strip.scrollBy({ left: Number(/** @type {HTMLElement} */ (arrow).dataset.dir) * strip.clientWidth * 0.8, behavior: 'smooth' }); return; }
   const b = /** @type {HTMLElement} */ (e.target).closest('[data-place]');
   if (b) run(/** @type {HTMLElement} */ (b).dataset.place || null);
 });

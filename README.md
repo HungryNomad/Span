@@ -98,7 +98,7 @@ Workers & Pages → `span` → Settings → Variables and Secrets → Add (type 
 
 - `GOOGLE_MAPS_API_KEY`: a Google Cloud key with **Places API (New)**, **Routes API** and **Maps Static API** enabled (restrict the key to those three). Per check:
   - Places: one Text Search with reviews (Enterprise + Atmosphere), one gym Nearby Search with reviews and photos (Enterprise + Atmosphere) and two other Nearby Searches (Enterprise). Each SKU has 1,000 free calls a month.
-  - Place Photos: up to 4 per gym, 6 gyms, so up to 24 ($7 per 1,000 after 1,000 free a month, about 40 checks). Set `GYM_PHOTOS` (plain variable, 0 to 10) to change the number per gym.
+  - Place Photos: all Google gives per gym (10 at most), 6 gyms, so up to 60 ($7 per 1,000 after 1,000 free a month: about 16 checks, then about $0.42 a check). Set `GYM_PHOTOS` (plain variable, 0 to 10) to load fewer.
   - Routes: one walking and one driving Route Matrix for up to 12 gyms and groceries, so up to 24 elements ($5 per 1,000 after 10,000 free).
   - Maps Static API: one image each time a check is shown ($2 per 1,000 after 10,000 free). Without it the page falls back to a plain drawing.
 - `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-3.5-flash-lite`. When it's set, Gemini is used even if Fireworks is too.
