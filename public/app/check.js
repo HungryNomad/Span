@@ -195,7 +195,7 @@ function figure(ph) {
  */
 async function loadMorePhotos(btn) {
   const gym = (view?.nearby?.gym ?? []).find((/** @type {any} */ g) => (g.id ?? g.name) === btn.dataset.gym);
-  const strip = btn.closest('details')?.querySelector('.ck-photos');
+  const strip = /** @type {HTMLElement | null | undefined} */ (btn.closest('details')?.querySelector('.ck-photos'));
   if (!gym?.morePhotos?.length || !strip) return;
   btn.disabled = true;
   btn.textContent = 'Loading photos…';
@@ -208,8 +208,12 @@ async function loadMorePhotos(btn) {
     if (!added.length) throw new Error('Google sent no photos');
     gym.photos = [...(gym.photos ?? []), ...added];
     delete gym.morePhotos;
+    const first = strip.children.length;
     strip.insertAdjacentHTML('beforeend', added.map(figure).join(''));
     btn.remove();
+    // Bring the first new photo into view so it's plain where they went.
+    const next = /** @type {HTMLElement | undefined} */ (strip.children[first]);
+    if (next) strip.scrollTo({ left: next.offsetLeft - strip.offsetLeft, behavior: 'smooth' });
   } catch (e) {
     btn.disabled = false;
     btn.textContent = `Couldn't load photos (${/** @type {Error} */ (e).message}). Try again`;
