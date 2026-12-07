@@ -9,6 +9,9 @@
 
 import { checkStay, gymPhotos, nearbyMap } from "./staycheck";
 
+/** Durable Object classes must be exported from the main module. */
+export { GeminiRelay } from "./geminirelay";
+
 /** Summary row returned by `GET /api/plans`. */
 interface PlanSummary {
   id: string;

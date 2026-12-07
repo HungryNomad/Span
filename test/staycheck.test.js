@@ -284,6 +284,33 @@ test('checker: Gemini sums up when its key is set, even beside Fireworks', async
   }
 });
 
+test('checker: Gemini calls go through the US relay when it is bound', async () => {
+  const seen = [];
+  const relay = (answer) => ({
+    jurisdiction: (j) => ({
+      idFromName: (n) => `${j}:${n}`,
+      get: (id, opts) => ({ generate: async (model, body) => { seen.push({ id, opts, model, body: JSON.parse(body) }); return answer(); } }),
+    }),
+  });
+  const f = fakeFetch(() => { throw new Error('no direct calls'); });
+  try {
+    const summary = { name: 'Dua', area: '', verdict: 'Fine.', window: '', used: 1, recent: 1, issues: [], positives: [] };
+    const ok = relay(() => ({ status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(summary) }] } }] }) }));
+    const out = await (await checkStay(post({ name: 'Dua', text: 'reviews…' }), { GEMINI_API_KEY: 'g', GEMINI_RELAY: ok })).json();
+    assert.equal(out.summary.verdict, 'Fine.');
+    assert.deepEqual([seen[0].id, seen[0].opts, seen[0].model], ['us:gemini', { locationHint: 'wnam' }, 'gemini-3.5-flash-lite']);
+    assert.equal(f.calls.length, 0, 'nothing leaves from the Worker itself');
+    const down = relay(() => { throw new Error('boom'); });
+    const bad = await (await checkStay(post({ name: 'Dua', text: 'reviews…' }), { GEMINI_API_KEY: 'g', GEMINI_RELAY: down })).json();
+    assert.match(bad.notes.join(' '), /US relay for Gemini didn't answer \(boom\)/);
+    const refused = relay(() => ({ status: 400, body: JSON.stringify({ error: { message: 'User location is not supported for the API use.' } }) }));
+    const no = await (await checkStay(post({ name: 'Dua', text: 'reviews…' }), { GEMINI_API_KEY: 'g', GEMINI_RELAY: refused })).json();
+    assert.match(no.notes.join(' '), /Gemini 400: User location is not supported/);
+  } finally {
+    f.restore();
+  }
+});
+
 test('checker: a cut-off Gemini answer becomes a note', async () => {
   const f = fakeFetch(() => ({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"name":' }] } }] }));
   try {
