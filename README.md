@@ -37,6 +37,7 @@ UI mockups live in [`docs/mockups.html`](docs/mockups.html) (open it locally in 
 | `public/app/images.js` | Resizes pictures in the browser before upload |
 | `public/check.html`, `public/app/check.js` | The stay checker page; `public/app/staycheck.js` holds its bookmarklet, link parsing and the saved check (pure, unit-tested) |
 | `src/staycheck.ts` | `POST /api/check`: Google Places match, Gemini or Fireworks review summary, nearby places with travel times, gym photos and pass prices; `GET /api/check/map`: the nearby static map; `POST /api/check/photos`: a gym's remaining photos |
+| `src/geminirelay.ts` | `GeminiRelay`, the Durable Object in the US jurisdiction that sends Gemini calls so Google never sees a region it refuses |
 | `test/` | `node --test` unit tests for the model, trips and places |
 | `docs/mockups.html` | The UI directions (mockups) |
 
@@ -102,7 +103,7 @@ Workers & Pages → `span` → Settings → Variables and Secrets → Add (type 
   - Place Photos: 2 per gym loaded ahead, 6 gyms, so up to 12 ($7 per 1,000 after 1,000 free a month: about 83 checks, then about $0.08 a check). Each "Load more photos" press adds up to 8 more calls for that gym. Set `GYM_PHOTOS` (plain variable, 0 to 10) to change how many load ahead.
   - Routes: one walking and one driving Route Matrix for up to 6 gyms, so up to 12 elements ($5 per 1,000 after 10,000 free).
   - Maps Static API: one image each time a check is shown ($2 per 1,000 after 10,000 free). Without it the page falls back to a plain drawing.
-- `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary and gym pass prices. Gyms whose reviews and website name no price get one Google Search call per check (up to 4 gyms); that needs billing on for the key (5,000 searched prompts a month free, then $14 per 1,000 searches) and turns into a note on a free-tier key. Set `GYM_WEB_SEARCH=off` (plain variable) to skip it. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-3.5-flash-lite`. When it's set, Gemini is used even if Fireworks is too.
+- `GEMINI_API_KEY`: a Google AI Studio (Gemini API) key for the review summary and gym pass prices. Gemini calls go through a Durable Object kept in the US (`GeminiRelay`, binding `GEMINI_RELAY`), because Gemini refuses some regions a Worker can run in, such as Hong Kong, with "User location is not supported". Gyms whose reviews and website name no price get one Google Search call per check (up to 4 gyms); that needs billing on for the key (5,000 searched prompts a month free, then $14 per 1,000 searches) and turns into a note on a free-tier key. Set `GYM_WEB_SEARCH=off` (plain variable) to skip it. Optional `GEMINI_MODEL` (plain variable) picks the model; the default is `gemini-3.5-flash-lite`. When it's set, Gemini is used even if Fireworks is too.
 - `FIREWORKS_API_KEY`: a Fireworks.ai key for the review summary, used when there's no Gemini key. One of the two is enough. Optional `FIREWORKS_MODEL` (plain variable) picks the model; the default is `accounts/fireworks/models/deepseek-v4p1-flash`.
 
 Without them the page still runs and says which one is missing. For local development put them in `.dev.vars`.

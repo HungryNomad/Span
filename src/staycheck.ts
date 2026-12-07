@@ -19,6 +19,7 @@
  * @module
  */
 
+
 declare global {
   interface Env {
     GOOGLE_MAPS_API_KEY?: string;
@@ -960,8 +961,57 @@ async function askLlm(env: Env, system: string, user: string, schema: object, na
   return parseJson(env.GEMINI_API_KEY ? await askGemini(env, system, user, schema) : await askFireworks(env, system, user, schema, name));
 }
 
+/** Gemini's REST base for model calls. */
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models";
+
+/** What a Gemini call returns: Google's status and body, untouched. */
+export interface RelayAnswer {
+  status: number;
+  body: string;
+}
+
 /**
- * Calls Gemini's `generateContent` with the summary schema as structured output.
+ * Calls Gemini's `generateContent` from wherever this code runs.
+ *
+ * @param key - The Gemini API key.
+ * @param model - Model id, already URL-encoded.
+ * @param body - The request body as JSON text.
+ * @returns Google's status and response body.
+ */
+export async function callGemini(key: string, model: string, body: string): Promise<RelayAnswer> {
+  const res = await fetch(`${GEMINI}/${model}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "content-type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(60_000),
+  });
+  return { status: res.status, body: await res.text() };
+}
+
+/**
+ * Sends a Gemini request through the US relay when it's bound, else straight
+ * from this Worker (tests, local runs without the binding).
+ *
+ * @param env - Bindings (`GEMINI_RELAY` and `GEMINI_API_KEY`).
+ * @param model - Model id, already URL-encoded.
+ * @param body - The request body as JSON text.
+ * @returns Google's status and response body.
+ * @throws {Error} When the relay itself can't be reached (not when Google answers with an error).
+ */
+export async function geminiGenerate(env: Env, model: string, body: string): Promise<RelayAnswer> {
+  if (!env.GEMINI_RELAY) return callGemini(env.GEMINI_API_KEY ?? "", model, body);
+  // The "us" jurisdiction keeps the object in the US; the hint picks the west coast within it on first creation.
+  const us = env.GEMINI_RELAY.jurisdiction("us");
+  try {
+    return await us.get(us.idFromName("gemini"), { locationHint: "wnam" }).generate(model, body);
+  } catch (err) {
+    throw new Error(`the US relay for Gemini didn't answer (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+/**
+ * Calls Gemini's `generateContent` with the summary schema as structured output,
+ * through the US relay ({@link geminiGenerate}) so Google's region block can't hit it.
  *
  * @param env - Bindings with `GEMINI_API_KEY` and optionally `GEMINI_MODEL`.
  * @param system - System instruction.
@@ -973,24 +1023,24 @@ async function askLlm(env: Env, system: string, user: string, schema: object, na
  */
 async function askGemini(env: Env, system: string, user: string, schema: object, tools?: object[]): Promise<string> {
   const model = encodeURIComponent(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": env.GEMINI_API_KEY!, "content-type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
-      ...(tools && { tools }),
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseJsonSchema: schema,
-        // Gemini 3 models are tuned for the default temperature, and any thinking counts toward the cap.
-        maxOutputTokens: 8192,
-      },
-    }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${data?.error?.message ?? "no details"}`);
+  const res = await geminiGenerate(env, model, JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: "user", parts: [{ text: user }] }],
+    ...(tools && { tools }),
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseJsonSchema: schema,
+      // Gemini 3 models are tuned for the default temperature, and any thinking counts toward the cap.
+      maxOutputTokens: 8192,
+    },
+  }));
+  let data: any = {};
+  try {
+    data = JSON.parse(res.body);
+  } catch {
+    // Not JSON: reported by status below.
+  }
+  if (res.status !== 200) throw new Error(`Gemini ${res.status}: ${data?.error?.message ?? "no details"}`);
   if (data.promptFeedback?.blockReason) throw new Error(`Gemini blocked the request (${data.promptFeedback.blockReason})`);
   const cand = data.candidates?.[0];
   if (cand?.finishReason === "MAX_TOKENS") throw new Error("the summary was cut off");

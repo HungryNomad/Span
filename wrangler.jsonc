@@ -43,6 +43,24 @@
 			"bucket_name": "span-images"
 		}
 	],
+	// Gemini calls go through a Durable Object kept in the US (see src/geminirelay.ts),
+	// because Gemini refuses some of the regions a Worker can run in.
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "GEMINI_RELAY",
+				"class_name": "GeminiRelay"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"GeminiRelay"
+			]
+		}
+	],
 	// Worker Previews (non-main branch builds). Previews don't inherit the
 	// production bindings above, and this block deliberately adds none, so a
 	// preview can never read or write the live plans or pictures. Plan and
