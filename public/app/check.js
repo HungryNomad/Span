@@ -128,14 +128,46 @@ function matchView(v) {
 }
 
 /**
+ * Names a review site for display; "the listing" (a page that isn't a known
+ * booking site) reads as "the listing page".
+ * @param {string} site
+ * @returns {string}
+ */
+const siteName = (site) => (site === 'the listing' ? 'the listing page' : site);
+
+/**
+ * Joins site names as prose: "Airbnb", "Airbnb and Google", "A, B and C".
+ * @param {string[]} names
+ * @returns {string}
+ */
+function siteList(names) {
+  const n = names.map(siteName);
+  return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : (n[0] ?? '');
+}
+
+/**
+ * The line under the verdict: how many reviews, from which sites, over what dates.
+ * Older saved checks have no sources and keep the old wording.
+ * @param {import('./staycheck.js').Summary} s
+ * @returns {string}
+ * @example basedOn(s) // "Based on 5 reviews from Airbnb (3) and Google (2), dated Jun - Nov 2026, 4 of them recent."
+ */
+function basedOn(s) {
+  const from = (s.sources ?? []).map((x) => (s.sources.length > 1 ? `${siteName(x.site)} (${x.count})` : x.site));
+  const sites = from.length ? ` from ${siteList(from)}` : '';
+  const when = s.window ? (sites ? `, dated ${s.window}` : ` from ${s.window}`) : '';
+  return `Based on ${s.used} review${s.used === 1 ? '' : 's'}${sites}${when}, ${s.recent} of them recent.`;
+}
+
+/**
  * The review summary: verdict, issues by severity, what guests like.
  * @param {import('./staycheck.js').Summary} s
  * @returns {string}
  */
 function summaryView(s) {
-  const issues = s.issues.map((i) => `<li class="ck-issue sev-${esc(i.severity)}"><div><span class="ck-sev">${SEV[i.severity] ?? ''}</span> <b>${esc(i.topic)}</b>${i.mentions ? ` · ${i.mentions} mention${i.mentions === 1 ? '' : 's'}` : ''}${i.latest ? ` · latest ${esc(i.latest)}` : ''}</div><div>${esc(i.detail)}</div>${i.quote ? `<q>${esc(i.quote)}</q>` : ''}</li>`).join('');
+  const issues = s.issues.map((i) => `<li class="ck-issue sev-${esc(i.severity)}"><div><span class="ck-sev">${SEV[i.severity] ?? ''}</span> <b>${esc(i.topic)}</b>${i.sites?.length ? ` · on ${esc(siteList(i.sites))}` : ''}${i.mentions ? ` · ${i.mentions} mention${i.mentions === 1 ? '' : 's'}` : ''}${i.latest ? ` · latest ${esc(i.latest)}` : ''}</div><div>${esc(i.detail)}</div>${i.quote ? `<q>${esc(i.quote)}</q>` : ''}</li>`).join('');
   return `<p class="ck-verdict">${esc(s.verdict)}</p>
-    <p class="sh-note">Based on ${s.used} review${s.used === 1 ? '' : 's'}${s.window ? ` from ${esc(s.window)}` : ''}, ${s.recent} of them recent.</p>
+    <p class="sh-note">${esc(basedOn(s))}</p>
     ${issues ? `<h3>Possible issues</h3><ul class="ck-issues">${issues}</ul>` : '<p>No recurring problems in the reviews.</p>'}
     ${s.positives.length ? `<h3>Guests like</h3><ul class="ck-likes">${s.positives.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
 }

@@ -50,6 +50,7 @@ export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123
  * @property {number} mentions
  * @property {string} latest Month of the latest mention, or ''.
  * @property {string} quote
+ * @property {string[]} sites Sites whose reviews raise it (empty on older checks).
  */
 
 /**
@@ -59,6 +60,7 @@ export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123
  * @property {string} window Date range of the reviews used.
  * @property {number} used
  * @property {number} recent
+ * @property {{ site: string, count: number }[]} sources Reviews used per site (empty on older checks).
  * @property {Issue[]} issues
  * @property {string[]} positives
  */
@@ -370,9 +372,12 @@ export function normCheck(r) {
   if (s && typeof s === 'object' && str(s.verdict, 1)) {
     out.summary = {
       verdict: str(s.verdict, 500), window: str(s.window, 60), used: Math.max(0, Math.round(num(s.used, 0))), recent: Math.max(0, Math.round(num(s.recent, 0))),
+      sources: (Array.isArray(s.sources) ? s.sources : []).filter((/** @type {any} */ x) => x && str(x.site, 1)).slice(0, 4)
+        .map((/** @type {any} */ x) => ({ site: str(x.site, 40), count: Math.max(0, Math.round(num(x.count, 0))) })),
       issues: (Array.isArray(s.issues) ? s.issues : []).slice(0, 10).filter((/** @type {any} */ i) => i && str(i.topic, 1)).map((/** @type {any} */ i) => ({
         topic: str(i.topic, 60), severity: ['high', 'medium', 'low'].includes(i.severity) ? i.severity : 'low', detail: str(i.detail, 300),
         mentions: Math.max(0, Math.round(num(i.mentions, 0))), latest: str(i.latest, 30), quote: str(i.quote, 160),
+        sites: (Array.isArray(i.sites) ? i.sites : []).map((/** @type {unknown} */ x) => str(x, 40)).filter(Boolean).slice(0, 4),
       })),
       positives: (Array.isArray(s.positives) ? s.positives : []).map((/** @type {unknown} */ p) => str(p, 160)).filter(Boolean).slice(0, 5),
     };

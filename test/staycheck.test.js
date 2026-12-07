@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { checkStay, gymPhotos, htmlText, isMatch, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { checkStay, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -50,6 +50,11 @@ test('saved checks keep known fields within limits', () => {
   assert.equal(c.months, 6);
   assert.equal(c.summary.issues[0].severity, 'low');
   assert.deepEqual(c.summary.positives, ['Host']);
+  assert.deepEqual(c.summary.sources, [], 'older checks have no sources');
+  assert.deepEqual(c.summary.issues[0].sites, []);
+  const d = S.normCheck({ at: '2026-12-07', name: 'x', summary: { verdict: 'ok', sources: [{ site: 'Airbnb', count: 3.4 }, { count: 2 }], issues: [{ topic: 'Wifi', sites: ['Google', 5] }] } });
+  assert.deepEqual(d.summary.sources, [{ site: 'Airbnb', count: 3 }]);
+  assert.deepEqual(d.summary.issues[0].sites, ['Google']);
   assert.deepEqual(c.nearby.gym.map((p) => p.name), ['Near gym', 'Far gym']);
   assert.deepEqual(c.nearby.food, []);
   assert.equal('extra' in c, false);
@@ -92,7 +97,11 @@ const place = (name, lat, lng, extra = {}) => ({ id: name, displayName: { text: 
 const post = (body) => new Request('https://span.test/api/check', { method: 'POST', body: JSON.stringify(body) });
 
 test('checker: match, summary, nearby, gym extras and travel times in one go', async () => {
-  const summary = { name: 'Dua Homestay', area: 'Mui Ne', verdict: 'Fine.', window: 'Jun - Nov 2026', used: 6, recent: 5, issues: [], positives: [] };
+  const summary = {
+    name: 'Dua Homestay', area: 'Mui Ne', verdict: 'Fine.', window: 'Jun - Nov 2026', used: 6, recent: 5, positives: [],
+    sources: [{ site: 'airbnb', count: 4 }, { site: 'Google', count: 2 }, { site: 'TripAdvisor', count: 9 }],
+    issues: [{ topic: 'Noise', severity: 'medium', detail: 'Bar next door', mentions: 2, latest: 'Nov 2026', quote: 'loud', sites: ['Google', 'Yelp', 'google'] }],
+  };
   const gymExtra = {
     photos: [1, 2, 3, 4, 5].map((n) => ({ name: `places/g/photos/${n}`, authorAttributions: [{ displayName: 'Ann', uri: 'https://maps.google.com/contrib/1' }] })),
     reviews: [{ rating: 5, text: { text: 'Day pass is 100k' }, publishTime: '2026-10-02T00:00:00Z' }],
@@ -109,11 +118,13 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(summary) } }] };
   });
   try {
-    const res = await checkStay(post({ name: 'Dua Homestay', lat: 10.95, lng: 108.2, text: 'reviews…' }), { GOOGLE_MAPS_API_KEY: 'k', FIREWORKS_API_KEY: 'f' });
+    const res = await checkStay(post({ url: 'https://www.airbnb.com/rooms/1', name: 'Dua Homestay', lat: 10.95, lng: 108.2, text: 'reviews…' }), { GOOGLE_MAPS_API_KEY: 'k', FIREWORKS_API_KEY: 'f' });
     const out = await res.json();
     assert.equal(out.google.name, 'Dua Homestay');
     assert.equal(out.location.source, 'google');
     assert.equal(out.summary.verdict, 'Fine.');
+    assert.deepEqual(out.summary.sources, [{ site: 'Airbnb', count: 4 }, { site: 'Google', count: 2 }], 'only sites the reviews came from');
+    assert.deepEqual(out.summary.issues[0].sites, ['Google'], 'an issue names its site, once');
     assert.deepEqual(out.nearby.gym.map((p) => p.name), ['gym near', 'gym far']);
     assert.deepEqual(out.notes, []);
     const near = out.nearby.gym[0];
@@ -130,6 +141,8 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.equal(out.nearby.food[0].walk, undefined, 'restaurants keep the estimate');
     const llm = f.calls.find((c) => c.url.includes('fireworks') && c.body.response_format.json_schema.name === 'StayCheck');
     assert.match(llm.body.messages[1].content, /Lovely/, 'Google reviews reach the summary');
+    assert.match(llm.body.messages[1].content, /listing page on Airbnb/, 'listing reviews are labelled by site');
+    assert.match(llm.body.messages[0].content, /sites: Airbnb, Google\./, 'the LLM is told which site names to use');
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
     const near0 = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] !== 'gym');
     assert.ok(gymSearch && near0);
@@ -365,4 +378,13 @@ test('map view: fits the stay and every pin, and places them where Google will',
   assert.match(mapSrc(at, nearby, view), /center=[\d.]+%2C[\d.]+&zoom=\d+/);
   const q = new URLSearchParams(staticMapQuery(at, {}, view));
   assert.equal(q.get('zoom'), String(view.zoom));
+});
+
+test('listing links name their booking site', () => {
+  assert.equal(listingSite('https://www.airbnb.com.vn/rooms/1'), 'Airbnb');
+  assert.equal(listingSite('https://www.booking.com/hotel/vn/x.html'), 'Booking.com');
+  assert.equal(listingSite('https://www.agoda.com/x/hotel/y.html'), 'Agoda');
+  assert.equal(listingSite('https://example.com/stay'), 'the listing');
+  assert.equal(listingSite(undefined), 'the listing');
+  assert.equal(listingSite('not a url'), 'the listing');
 });
