@@ -167,12 +167,15 @@ function basedOn(s) {
  * @returns {{ text: string, reviews: any[], place: object | undefined, label: string }}
  */
 function searchable(v) {
-  const text = v.saved ? '' : field('text').value.trim(), reviews = v.google?.reviews ?? [];
+  // Reviews older than a year aren't used (the server drops them too).
+  const since = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  const text = v.saved ? '' : field('text').value.trim();
+  const reviews = (v.google?.reviews ?? []).filter((/** @type {any} */ r) => String(r.when).slice(0, 10) >= since);
   const g = v.google, at = g?.location ?? v.location;
   const place = g?.name ? { name: g.name, address: g.address, ...(at && { lat: at.lat, lng: at.lng }) } : undefined;
   const parts = [
     text && `${Math.max(1, Math.round(text.length / 1000))}k characters read from ${siteName(listingSiteOf(v.url))}`,
-    reviews.length && `Google's ${reviews.length} newest review${reviews.length === 1 ? '' : 's'}`,
+    reviews.length && `Google's ${reviews.length} review${reviews.length === 1 ? '' : 's'} from the last year`,
   ].filter(Boolean);
   return { text, reviews, place, label: siteList(parts) };
 }
@@ -200,7 +203,7 @@ function searchView(v) {
     : '';
   return `<form class="ck-ask"><h3>Search the reviews</h3>
     <div class="ck-ask-row"><input name="topic" maxlength="80" placeholder="gym, breakfast, noise…" aria-label="Topic to look for in the reviews" required><button class="btn">Search</button></div>
-    ${label ? `<p class="sh-note">Searches the ${esc(label)}.</p>` : ''}${maps}<div class="ck-ask-out" aria-live="polite"></div></form>`;
+    ${label ? `<p class="sh-note">Searches the ${esc(label)}, using only reviews from the last 12 months, newest first.</p>` : ''}${maps}<div class="ck-ask-out" aria-live="polite"></div></form>`;
 }
 
 /**
