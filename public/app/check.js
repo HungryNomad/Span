@@ -160,6 +160,67 @@ function basedOn(s) {
 }
 
 /**
+ * What a topic search can read: the imported listing text (only for a fresh
+ * check, since saved checks don't keep it) and Google's reviews.
+ * @param {View} v
+ * @returns {{ text: string, reviews: any[], label: string }}
+ */
+function searchable(v) {
+  const text = v.saved ? '' : field('text').value.trim(), reviews = v.google?.reviews ?? [];
+  const parts = [
+    text && `${Math.max(1, Math.round(text.length / 1000))}k characters read from ${siteName(listingSiteOf(v.url))}`,
+    reviews.length && `Google's ${reviews.length} newest review${reviews.length === 1 ? '' : 's'}`,
+  ].filter(Boolean);
+  return { text, reviews, label: parts.join(' and ') };
+}
+
+/**
+ * The listing's site name from its link, matching the server's names.
+ * @param {string} [url]
+ * @returns {string}
+ */
+function listingSiteOf(url) {
+  const site = url ? fromLink(url).site : null;
+  return site === 'Booking' ? 'Booking.com' : site ?? 'the listing';
+}
+
+/**
+ * The topic search box under the reviews.
+ * @param {View} v
+ * @returns {string}
+ */
+function searchView(v) {
+  const { label } = searchable(v);
+  if (!label) return v.saved ? '<p class="sh-note">Run the check again to search the reviews for a topic.</p>' : '';
+  return `<form class="ck-ask"><h3>Search the reviews</h3>
+    <div class="ck-ask-row"><input name="topic" maxlength="80" placeholder="gym, breakfast, noise…" aria-label="Topic to look for in the reviews" required><button class="btn">Search</button></div>
+    <p class="sh-note">Searches the ${esc(label)}.</p><div class="ck-ask-out" aria-live="polite"></div></form>`;
+}
+
+/**
+ * Runs a topic search and shows what the reviews say.
+ * @param {HTMLFormElement} f The search form.
+ */
+async function askReviews(f) {
+  if (!view) return;
+  const topic = /** @type {HTMLInputElement} */ (f.elements.namedItem('topic')).value.trim();
+  const outEl = /** @type {HTMLElement} */ (f.querySelector('.ck-ask-out')), btn = /** @type {HTMLButtonElement} */ (f.querySelector('button'));
+  if (!topic) return;
+  const { text, reviews } = searchable(view);
+  btn.disabled = true;
+  outEl.innerHTML = `<p class="ck-busy">Reading the reviews for “${esc(topic)}”…</p>`;
+  try {
+    const res = await api.askReviews({ topic, url: view.url, text: text || undefined, reviews: reviews.map((r) => ({ rating: r.rating, text: r.text, when: r.when })) });
+    const items = res.mentions.map((m) => `<li class="ck-said tone-${esc(m.tone)}"><span class="ck-meta">${esc(siteName(m.site))}${m.when ? ` · ${esc(m.when)}` : ''}</span> <q>${esc(m.quote)}</q></li>`).join('');
+    outEl.innerHTML = `<p>${esc(res.answer || 'No answer came back.')}</p>${items ? `<ul class="ck-saids">${items}</ul>` : ''}`;
+  } catch (e) {
+    outEl.innerHTML = `<p class="warn">The search didn't run: ${esc(/** @type {Error} */ (e).message)}</p>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/**
  * The review summary: verdict, issues by severity, what guests like.
  * @param {import('./staycheck.js').Summary} s
  * @returns {string}
@@ -336,7 +397,7 @@ function render() {
     : '';
   $('#ck-out').innerHTML = `${notes}
     <section class="ck-card"><h2>${esc(v.name || 'This stay')}</h2>${v.saved ? `<p class="sh-note">Saved check from ${esc(v.saved)}. Run it again for fresh reviews.</p>` : ''}${matchView(v)}</section>
-    ${v.summary ? `<section class="ck-card"><h2>Reviews</h2>${summaryView(v.summary)}</section>` : ''}
+    ${v.summary || searchable(v).label ? `<section class="ck-card"><h2>Reviews</h2>${v.summary ? summaryView(v.summary) : ''}${searchView(v)}</section>` : ''}
     ${nearbyView(v)}${reviews}`;
   afterRender();
   $('#ck-save').hidden = !!v.saved;
@@ -467,6 +528,10 @@ $('#ck-out').addEventListener('click', (e) => {
   if (more) { loadMorePhotos(/** @type {HTMLButtonElement} */ (more)); return; }
   const b = /** @type {HTMLElement} */ (e.target).closest('[data-place]');
   if (b) run(/** @type {HTMLElement} */ (b).dataset.place || null);
+});
+$('#ck-out').addEventListener('submit', (e) => {
+  const f = /** @type {HTMLElement} */ (e.target).closest('.ck-ask');
+  if (f) { e.preventDefault(); askReviews(/** @type {HTMLFormElement} */ (f)); }
 });
 $('#ck-plan').addEventListener('change', (e) => loadStays(/** @type {HTMLSelectElement} */ (e.target).value));
 $('#ck-save-btn').addEventListener('click', save);
