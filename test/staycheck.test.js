@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { askReviews, checkStay, checkUsage, groundedSearches, usageMonth, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { askReviews, checkStay, checkUsage, groundedSearches, lastYear, reviewCutoff, usageMonth, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -94,6 +94,9 @@ function fakeFetch(answer) {
 /** A Google place near the listing, as the Places API returns it. */
 const place = (name, lat, lng, extra = {}) => ({ id: name, displayName: { text: name }, location: { latitude: lat, longitude: lng }, googleMapsUri: 'https://maps.google.com/?q=1', ...extra });
 
+/** An ISO time some days before now, so dated fixtures stay inside the last year. */
+const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
+
 const post = (body) => new Request('https://span.test/api/check', { method: 'POST', body: JSON.stringify(body) });
 
 test('checker: match, summary, nearby, gym extras and travel times in one go', async () => {
@@ -107,7 +110,7 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     reviews: [{ rating: 5, text: { text: 'Day pass is 100k' }, publishTime: '2026-10-02T00:00:00Z' }],
   };
   const f = fakeFetch((url, body) => {
-    if (url.endsWith(':searchText')) return { places: [place('Dua Homestay', 10.9502, 108.2, { rating: 4.7, userRatingCount: 40, reviews: [{ rating: 5, text: { text: 'Lovely' }, publishTime: '2026-11-01T00:00:00Z' }] })] };
+    if (url.endsWith(':searchText')) return { places: [place('Dua Homestay', 10.9502, 108.2, { rating: 4.7, userRatingCount: 40, reviews: [{ rating: 5, text: { text: 'Lovely' }, publishTime: daysAgo(30) }, { rating: 1, text: { text: 'Ancient complaint' }, publishTime: daysAgo(400) }] })] };
     if (url.endsWith(':searchNearby')) {
       const t = body.includedTypes[0], extra = t === 'gym' ? gymExtra : {};
       return { places: [place(`${t} far`, 10.96, 108.2, extra), place(`${t} near`, 10.951, 108.2, { rating: 4.2, ...extra })] };
@@ -141,6 +144,9 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.equal(out.nearby.food[0].walk, undefined, 'restaurants keep the estimate');
     const llm = f.calls.find((c) => c.url.includes('fireworks') && c.body.response_format.json_schema.name === 'StayCheck');
     assert.match(llm.body.messages[1].content, /Lovely/, 'Google reviews reach the summary');
+    assert.doesNotMatch(llm.body.messages[1].content, /Ancient complaint/, 'reviews older than a year are left out');
+    assert.match(llm.body.messages[0].content, /last 12 months, dated \d{4}-\d{2}-\d{2} or later/);
+    assert.match(llm.body.messages[0].content, /Weight newer reviews more/);
     assert.match(llm.body.messages[1].content, /listing page on Airbnb/, 'listing reviews are labelled by site');
     assert.match(llm.body.messages[0].content, /sites: Airbnb, Google\./, 'the LLM is told which site names to use');
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
@@ -405,7 +411,7 @@ test('review search: finds a topic through the US relay, keeping only real sites
     askReviews(new Request('https://span.test/api/check/ask', { method: 'POST', body: JSON.stringify(body) }), env);
   const f = fakeFetch(() => { throw new Error('no direct calls'); });
   try {
-    const res = await ask({ topic: 'gym', url: 'https://www.airbnb.com/rooms/1', text: 'Reviews… Nice little gym downstairs', reviews: [{ rating: 3, text: 'gym was closed', when: '2026-10-01' }] });
+    const res = await ask({ topic: 'gym', url: 'https://www.airbnb.com/rooms/1', text: 'Reviews… Nice little gym downstairs', reviews: [{ rating: 3, text: 'gym was closed', when: daysAgo(60) }, { rating: 1, text: 'gym flooded long ago', when: daysAgo(500) }] });
     assert.equal(res.status, 200);
     const out = await res.json();
     assert.equal(out.answer, 'Two guests mention a small gym.');
@@ -417,6 +423,8 @@ test('review search: finds a topic through the US relay, keeping only real sites
     assert.match(prompt, /Topic: gym/);
     assert.match(prompt, /listing page on Airbnb/);
     assert.match(prompt, /gym was closed/);
+    assert.doesNotMatch(prompt, /flooded long ago/, 'old Google reviews are not searched');
+    assert.match(JSON.stringify(seen[0].systemInstruction), /Weight newer reviews more/);
     assert.equal(f.calls.length, 0, 'Gemini is only reached through the relay');
     assert.equal((await ask({ topic: ' ', text: 'x' })).status, 400);
     assert.equal((await ask({ topic: 'gym' })).status, 400, 'nothing to search');
@@ -497,4 +505,11 @@ test('Google search use: counted per query on grounded calls, read back for the 
   assert.deepEqual(out, { month: usageMonth(), used: 1234, free: 5000 });
   assert.deepEqual(asked, [['us:gemini', usageMonth()]]);
   assert.equal((await (await checkUsage(new Request('https://span.test/api/check/usage'), {})).json()).used, null, 'nothing to count without the relay');
+});
+
+test('reviews: only the last year counts, newest first', () => {
+  assert.equal(reviewCutoff(new Date('2026-12-08T10:00:00Z')), '2025-12-08');
+  const r = (when) => ({ rating: 5, text: when, when, author: '' });
+  assert.deepEqual(lastYear([r('2025-12-07T00:00:00Z'), r('2026-03-01T00:00:00Z'), r(''), r('2026-11-30T00:00:00Z'), r('2025-12-08T09:00:00Z')], '2025-12-08').map((x) => x.when.slice(0, 10)),
+    ['2026-11-30', '2026-03-01', '2025-12-08']);
 });
