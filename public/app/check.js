@@ -161,17 +161,21 @@ function basedOn(s) {
 
 /**
  * What a topic search can read: the imported listing text (only for a fresh
- * check, since saved checks don't keep it) and Google's reviews.
+ * check, since saved checks don't keep it), Google's reviews, and the matched
+ * Google place, which Gemini can look up on Google Maps for more of its reviews.
  * @param {View} v
- * @returns {{ text: string, reviews: any[], label: string }}
+ * @returns {{ text: string, reviews: any[], place: object | undefined, label: string }}
  */
 function searchable(v) {
   const text = v.saved ? '' : field('text').value.trim(), reviews = v.google?.reviews ?? [];
+  const g = v.google, at = g?.location ?? v.location;
+  const place = g?.name ? { name: g.name, address: g.address, ...(at && { lat: at.lat, lng: at.lng }) } : undefined;
   const parts = [
     text && `${Math.max(1, Math.round(text.length / 1000))}k characters read from ${siteName(listingSiteOf(v.url))}`,
     reviews.length && `Google's ${reviews.length} newest review${reviews.length === 1 ? '' : 's'}`,
+    place && 'more Google reviews through Google Maps',
   ].filter(Boolean);
-  return { text, reviews, label: parts.join(' and ') };
+  return { text, reviews, place, label: siteList(parts) };
 }
 
 /**
@@ -198,6 +202,15 @@ function searchView(v) {
 }
 
 /**
+ * Review quotes from a topic search, each with its site and month.
+ * @param {{ site: string, when: string, tone: string, quote: string }[]} mentions
+ * @returns {string}
+ */
+const saids = (mentions) => (mentions.length
+  ? `<ul class="ck-saids">${mentions.map((m) => `<li class="ck-said tone-${esc(m.tone)}"><span class="ck-meta">${esc(siteName(m.site))}${m.when ? ` · ${esc(m.when)}` : ''}</span> <q>${esc(m.quote)}</q></li>`).join('')}</ul>`
+  : '');
+
+/**
  * Runs a topic search and shows what the reviews say.
  * @param {HTMLFormElement} f The search form.
  */
@@ -206,13 +219,17 @@ async function askReviews(f) {
   const topic = /** @type {HTMLInputElement} */ (f.elements.namedItem('topic')).value.trim();
   const outEl = /** @type {HTMLElement} */ (f.querySelector('.ck-ask-out')), btn = /** @type {HTMLButtonElement} */ (f.querySelector('button'));
   if (!topic) return;
-  const { text, reviews } = searchable(view);
+  const { text, reviews, place } = searchable(view);
   btn.disabled = true;
   outEl.innerHTML = `<p class="ck-busy">Reading the reviews for “${esc(topic)}”…</p>`;
   try {
-    const res = await api.askReviews({ topic, url: view.url, text: text || undefined, reviews: reviews.map((r) => ({ rating: r.rating, text: r.text, when: r.when })) });
-    const items = res.mentions.map((m) => `<li class="ck-said tone-${esc(m.tone)}"><span class="ck-meta">${esc(siteName(m.site))}${m.when ? ` · ${esc(m.when)}` : ''}</span> <q>${esc(m.quote)}</q></li>`).join('');
-    outEl.innerHTML = `<p>${esc(res.answer || 'No answer came back.')}</p>${items ? `<ul class="ck-saids">${items}</ul>` : ''}`;
+    const res = await api.askReviews({ topic, url: view.url, text: text || undefined, place, reviews: reviews.map((r) => ({ rating: r.rating, text: r.text, when: r.when })) });
+    const read = res.answer || res.mentions.length ? `<p>${esc(res.answer || 'No answer came back.')}</p>${saids(res.mentions)}` : '';
+    const m = res.maps;
+    // Google asks for Google Maps sources right after what they support, named and linked, and never translated.
+    const maps = m ? `<div class="ck-maps"><h4 translate="no">Google Maps</h4><p>${esc(m.answer || 'No answer came back.')}</p>${saids(m.mentions)}${m.sources.length
+      ? `<p class="sh-note">Sources: ${m.sources.map((x) => out(x.url, `${esc(x.title)} ↗`)).join(', ')} · <span translate="no">Google Maps</span></p>` : ''}</div>` : '';
+    outEl.innerHTML = read + maps + (res.notes ?? []).map((n) => `<p class="warn">${esc(n)}</p>`).join('');
   } catch (e) {
     outEl.innerHTML = `<p class="warn">The search didn't run: ${esc(/** @type {Error} */ (e).message)}</p>`;
   } finally {

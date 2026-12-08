@@ -122,13 +122,13 @@ async function grab(origin) {
         .filter((e) => e.scrollHeight > e.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(e).overflowY))
         .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
       let last = 0, still = 0;
-      for (let i = 0; i < 40 && still < 3; i++) {
+      for (let i = 0; i < 150 && still < 3; i++) {
         const el = scroller();
         if (el) el.scrollTop = el.scrollHeight;
         await sleep(900);
         const len = dlg.innerText.length;
         say(`Span: loading reviews… ${Math.round(len / 1000)}k characters`);
-        if (len >= 45000) break;
+        if (len >= 150000) break;
         still = len > last ? 0 : still + 1;
         last = len;
       }
@@ -151,7 +151,7 @@ async function grab(origin) {
     lat: geo ? Number(geo[1]) : undefined,
     lng: geo ? Number(geo[2]) : undefined,
     ld: lds.join('\n').slice(0, 20000),
-    text: `${dtexts.join('\n')}\n\n${body}`.slice(0, 60000),
+    text: `${dtexts.join('\n')}\n\n${body}`.slice(0, 200000),
   };
   const buf = await new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
   let bin = '';
