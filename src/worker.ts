@@ -7,7 +7,7 @@
  * @module
  */
 
-import { askReviews, checkStay, gymPhotos, nearbyMap } from "./staycheck";
+import { askReviews, checkStay, checkUsage, gymPhotos, nearbyMap } from "./staycheck";
 
 /** Durable Object classes must be exported from the main module. */
 export { GeminiRelay } from "./geminirelay";
@@ -286,6 +286,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["POST", /^\/api\/check$/, checkStay],
   ["POST", /^\/api\/check\/ask$/, askReviews],
   ["GET", /^\/api\/check\/map$/, nearbyMap],
+  ["GET", /^\/api\/check\/usage$/, checkUsage],
   ["POST", /^\/api\/check\/photos$/, gymPhotos],
 ];
 

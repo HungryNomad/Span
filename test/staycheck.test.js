@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { askReviews, checkStay, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { askReviews, checkStay, checkUsage, groundedSearches, usageMonth, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -480,4 +480,21 @@ test('review search: a failed Google Maps search becomes a note', async () => {
   assert.equal(out.answer, 'No one mentions it.');
   assert.equal(out.maps, null);
   assert.match(out.notes[0], /Google Maps search failed: Gemini 403: Grounding is not available.*needs billing.*MAPS_REVIEW_SEARCH=off/);
+});
+
+test('Google search use: counted per query on grounded calls, read back for the bar', async () => {
+  const ok = (meta) => ({ status: 200, body: JSON.stringify({ candidates: [{ groundingMetadata: meta }] }) });
+  const tools = JSON.stringify({ tools: [{ google_search: {} }] });
+  assert.equal(groundedSearches(JSON.stringify({ contents: [] }), ok({})), 0, 'no tool, no search');
+  assert.equal(groundedSearches(tools, ok({ webSearchQueries: ['a', 'b', 'c'] })), 3);
+  assert.equal(groundedSearches(JSON.stringify({ tools: [{ googleMaps: {} }] }), ok(undefined)), 1, 'a grounded call counts at least once');
+  assert.equal(groundedSearches(tools, { status: 400, body: '{}' }), 0, 'refused calls are free');
+  assert.equal(usageMonth(new Date('2026-12-31T23:59:00Z')), '2026-12');
+
+  const asked = [];
+  const GEMINI_RELAY = { jurisdiction: (j) => ({ idFromName: (n) => `${j}:${n}`, get: (id) => ({ searches: async (month) => { asked.push([id, month]); return 1234; } }) }) };
+  const out = await (await checkUsage(new Request('https://span.test/api/check/usage'), { GEMINI_RELAY })).json();
+  assert.deepEqual(out, { month: usageMonth(), used: 1234, free: 5000 });
+  assert.deepEqual(asked, [['us:gemini', usageMonth()]]);
+  assert.equal((await (await checkUsage(new Request('https://span.test/api/check/usage'), {})).json()).used, null, 'nothing to count without the relay');
 });

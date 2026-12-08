@@ -173,7 +173,6 @@ function searchable(v) {
   const parts = [
     text && `${Math.max(1, Math.round(text.length / 1000))}k characters read from ${siteName(listingSiteOf(v.url))}`,
     reviews.length && `Google's ${reviews.length} newest review${reviews.length === 1 ? '' : 's'}`,
-    place && 'more Google reviews through Google Maps',
   ].filter(Boolean);
   return { text, reviews, place, label: siteList(parts) };
 }
@@ -194,11 +193,33 @@ function listingSiteOf(url) {
  * @returns {string}
  */
 function searchView(v) {
-  const { label } = searchable(v);
-  if (!label) return v.saved ? '<p class="sh-note">Run the check again to search the reviews for a topic.</p>' : '';
+  const { label, place } = searchable(v);
+  if (!label && !place) return v.saved ? '<p class="sh-note">Run the check again to search the reviews for a topic.</p>' : '';
+  const maps = place
+    ? `<label class="ck-check"><input type="checkbox" name="maps"> Also ask <span translate="no">Google Maps</span> for more Google reviews (uses one Google search)</label><div class="ck-usage" aria-live="polite"></div>`
+    : '';
   return `<form class="ck-ask"><h3>Search the reviews</h3>
     <div class="ck-ask-row"><input name="topic" maxlength="80" placeholder="gym, breakfast, noise…" aria-label="Topic to look for in the reviews" required><button class="btn">Search</button></div>
-    <p class="sh-note">Searches the ${esc(label)}.</p><div class="ck-ask-out" aria-live="polite"></div></form>`;
+    ${label ? `<p class="sh-note">Searches the ${esc(label)}.</p>` : ''}${maps}<div class="ck-ask-out" aria-live="polite"></div></form>`;
+}
+
+/**
+ * Shows this month's Google searches against the free allowance in the bar
+ * under the search box. Quietly leaves it empty when the count can't be read.
+ */
+async function showUsage() {
+  const el = /** @type {HTMLElement | null} */ (document.querySelector('.ck-usage'));
+  if (!el) return;
+  try {
+    const u = await api.checkUsage();
+    if (u.used === null) { el.innerHTML = ''; return; }
+    const pct = Math.min(100, Math.round((u.used / u.free) * 100)), over = u.used - u.free;
+    const tone = over >= 0 ? 'over' : pct >= 80 ? 'near' : '';
+    el.innerHTML = `<div class="ck-bar ${tone}" role="progressbar" aria-valuemin="0" aria-valuemax="${u.free}" aria-valuenow="${Math.min(u.used, u.free)}"><span style="width:${pct}%"></span></div>
+      <p class="sh-note">Google searches this month: ${u.used.toLocaleString()} of ${u.free.toLocaleString()} free${over > 0 ? `, ${over.toLocaleString()} over at $14 per 1,000` : ''}. Gym prices use them too; it resets on the 1st (UTC).</p>`;
+  } catch {
+    el.innerHTML = '';
+  }
 }
 
 /**
@@ -220,10 +241,12 @@ async function askReviews(f) {
   const outEl = /** @type {HTMLElement} */ (f.querySelector('.ck-ask-out')), btn = /** @type {HTMLButtonElement} */ (f.querySelector('button'));
   if (!topic) return;
   const { text, reviews, place } = searchable(view);
+  const useMaps = /** @type {HTMLInputElement | null} */ (f.elements.namedItem('maps'))?.checked && place;
+  if (!text && !reviews.length && !useMaps) { outEl.innerHTML = '<p class="warn">Tick Google Maps to search this saved check.</p>'; return; }
   btn.disabled = true;
   outEl.innerHTML = `<p class="ck-busy">Reading the reviews for “${esc(topic)}”…</p>`;
   try {
-    const res = await api.askReviews({ topic, url: view.url, text: text || undefined, place, reviews: reviews.map((r) => ({ rating: r.rating, text: r.text, when: r.when })) });
+    const res = await api.askReviews({ topic, url: view.url, text: text || undefined, place: useMaps ? place : undefined, reviews: reviews.map((r) => ({ rating: r.rating, text: r.text, when: r.when })) });
     const read = res.answer || res.mentions.length ? `<p>${esc(res.answer || 'No answer came back.')}</p>${saids(res.mentions)}` : '';
     const m = res.maps;
     // Google asks for Google Maps sources right after what they support, named and linked, and never translated.
@@ -234,6 +257,7 @@ async function askReviews(f) {
     outEl.innerHTML = `<p class="warn">The search didn't run: ${esc(/** @type {Error} */ (e).message)}</p>`;
   } finally {
     btn.disabled = false;
+    if (useMaps) showUsage();
   }
 }
 
@@ -417,6 +441,7 @@ function render() {
     ${v.summary || searchable(v).label ? `<section class="ck-card"><h2>Reviews</h2>${v.summary ? summaryView(v.summary) : ''}${searchView(v)}</section>` : ''}
     ${nearbyView(v)}${reviews}`;
   afterRender();
+  showUsage();
   $('#ck-save').hidden = !!v.saved;
 }
 
