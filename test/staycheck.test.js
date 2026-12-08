@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { checkStay, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { askReviews, checkStay, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -387,4 +387,41 @@ test('listing links name their booking site', () => {
   assert.equal(listingSite('https://example.com/stay'), 'the listing');
   assert.equal(listingSite(undefined), 'the listing');
   assert.equal(listingSite('not a url'), 'the listing');
+});
+
+test('review search: finds a topic through the US relay, keeping only real sites', async () => {
+  const seen = [];
+  const answer = { answer: 'Two guests mention a small gym.', mentions: [
+    { site: 'airbnb', when: 'Nov 2026', tone: 'good', quote: 'Nice little gym downstairs' },
+    { site: 'Google', when: 'Oct 2026', tone: 'sideways', quote: 'gym was closed' },
+    { site: 'Yelp', when: '', tone: 'bad', quote: 'made up' },
+    { site: 'Google', when: '', tone: 'bad', quote: '' },
+  ] };
+  const GEMINI_RELAY = { jurisdiction: (j) => ({ idFromName: (n) => `${j}:${n}`, get: () => ({ generate: async (model, body) => {
+    seen.push(JSON.parse(body));
+    return { status: 200, body: JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(answer) }] } }] }) };
+  } }) }) };
+  const ask = (body, env = { GEMINI_API_KEY: 'g', GEMINI_RELAY }) =>
+    askReviews(new Request('https://span.test/api/check/ask', { method: 'POST', body: JSON.stringify(body) }), env);
+  const f = fakeFetch(() => { throw new Error('no direct calls'); });
+  try {
+    const res = await ask({ topic: 'gym', url: 'https://www.airbnb.com/rooms/1', text: 'Reviews… Nice little gym downstairs', reviews: [{ rating: 3, text: 'gym was closed', when: '2026-10-01' }] });
+    assert.equal(res.status, 200);
+    const out = await res.json();
+    assert.equal(out.answer, 'Two guests mention a small gym.');
+    assert.deepEqual(out.mentions, [
+      { site: 'Airbnb', when: 'Nov 2026', tone: 'good', quote: 'Nice little gym downstairs' },
+      { site: 'Google', when: 'Oct 2026', tone: 'mixed', quote: 'gym was closed' },
+    ]);
+    const prompt = JSON.stringify(seen[0].contents);
+    assert.match(prompt, /Topic: gym/);
+    assert.match(prompt, /listing page on Airbnb/);
+    assert.match(prompt, /gym was closed/);
+    assert.equal(f.calls.length, 0, 'Gemini is only reached through the relay');
+    assert.equal((await ask({ topic: ' ', text: 'x' })).status, 400);
+    assert.equal((await ask({ topic: 'gym' })).status, 400, 'nothing to search');
+    assert.equal((await ask({ topic: 'gym', text: 'x' }, {})).status, 503, 'no LLM key');
+  } finally {
+    f.restore();
+  }
 });

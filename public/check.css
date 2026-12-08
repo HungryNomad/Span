@@ -79,3 +79,12 @@
 .ck-photos figcaption { font: 10.5px var(--f-mono); color: var(--ink-2); margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-lists h3 { margin-top: 4px; }
 .ck-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.ck-ask { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.ck-ask-row { display: flex; gap: 8px; }
+.ck-ask-row input { flex: 1; min-width: 0; }
+.ck-ask-out > p { margin: 8px 0 4px; }
+.ck-saids { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 14px; }
+.ck-said { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
+.ck-said q { display: block; margin-top: 2px; }
+.tone-good { border-color: var(--c-green); }
+.tone-bad { border-color: var(--danger); }

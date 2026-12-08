@@ -110,6 +110,13 @@ export const deleteImage = (id) => call('DELETE', `/images/${encodeURIComponent(
 export const checkStay = (input) => call('POST', '/check', input);
 
 /**
+ * Searches a check's reviews for one topic.
+ * @param {{ topic: string, url?: string, text?: string, reviews?: object[] }} body
+ * @returns {Promise<{ answer: string, mentions: { site: string, when: string, tone: string, quote: string }[] }>}
+ */
+export const askReviews = (body) => call('POST', '/check/ask', body);
+
+/**
  * Loads image addresses for a gym's remaining Google photos (billed per photo, so only on request).
  * @param {string[]} names Google photo resource names from the check's `morePhotos`.
  * @returns {Promise<{photos: {name: string, url: string}[]}>}
