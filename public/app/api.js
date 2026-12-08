@@ -111,8 +111,9 @@ export const checkStay = (input) => call('POST', '/check', input);
 
 /**
  * Searches a check's reviews for one topic.
- * @param {{ topic: string, url?: string, text?: string, reviews?: object[] }} body
- * @returns {Promise<{ answer: string, mentions: { site: string, when: string, tone: string, quote: string }[] }>}
+ * @param {{ topic: string, url?: string, text?: string, reviews?: object[], place?: object }} body
+ * @returns {Promise<{ answer: string, mentions: Mention[], maps: { answer: string, mentions: Mention[], sources: { title: string, url: string }[] } | null, notes?: string[] }>}
+ * @typedef {{ site: string, when: string, tone: string, quote: string }} Mention
  */
 export const askReviews = (body) => call('POST', '/check/ask', body);
 

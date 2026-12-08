@@ -425,3 +425,59 @@ test('review search: finds a topic through the US relay, keeping only real sites
     f.restore();
   }
 });
+
+test('review search: Google Maps reads more Google reviews, retrying without a schema when refused', async () => {
+  const seen = [];
+  const maps = { answer: 'Guests say the gym is small but has free weights.', mentions: [{ site: 'Google', when: 'Sep 2026', tone: 'good', quote: 'decent free weights' }, { site: 'Airbnb', when: '', tone: 'bad', quote: 'not Google' }] };
+  const reply = (text, extra = {}) => ({ status: 200, body: JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] }, ...extra }] }) });
+  const GEMINI_RELAY = { jurisdiction: () => ({ idFromName: (n) => n, get: () => ({ generate: async (model, raw) => {
+    const body = JSON.parse(raw);
+    seen.push(body);
+    if (!body.tools) return reply(JSON.stringify({ answer: 'One Airbnb guest used the gym.', mentions: [{ site: 'Airbnb', when: '', tone: 'good', quote: 'used the gym' }] }));
+    if (body.generationConfig.responseJsonSchema) return { status: 400, body: JSON.stringify({ error: { message: 'Tool use with a response mime type: application/json is unsupported' } }) };
+    return reply('```json\n' + JSON.stringify(maps) + '\n```', { groundingMetadata: { groundingChunks: [
+      { maps: { uri: 'https://maps.google.com/?cid=1', title: 'Dua Homestay' } },
+      { maps: { uri: 'https://maps.google.com/?cid=1', title: 'Dua Homestay' } },
+      { maps: { uri: 'javascript:alert(1)', title: 'Bad' } },
+    ] } });
+  } }) }) };
+  const ask = (body, env) => askReviews(new Request('https://span.test/api/check/ask', { method: 'POST', body: JSON.stringify(body) }), { GEMINI_API_KEY: 'g', GEMINI_RELAY, ...env });
+  const f = fakeFetch(() => { throw new Error('no direct calls'); });
+  try {
+    const place = { name: 'Dua Homestay', address: 'Mui Ne', lat: 10.95, lng: 108.2 };
+    const out = await (await ask({ topic: 'gym', url: 'https://www.airbnb.com/rooms/1', text: 'used the gym', place })).json();
+    assert.equal(out.answer, 'One Airbnb guest used the gym.');
+    assert.equal(out.maps.answer, 'Guests say the gym is small but has free weights.');
+    assert.deepEqual(out.maps.mentions, [{ site: 'Google', when: 'Sep 2026', tone: 'good', quote: 'decent free weights' }]);
+    assert.deepEqual(out.maps.sources, [{ title: 'Dua Homestay', url: 'https://maps.google.com/?cid=1' }], 'Google Maps sources, once each, https only');
+    const grounded = seen.filter((b) => b.tools);
+    assert.equal(grounded.length, 2, 'asked again without the schema');
+    assert.deepEqual(grounded[0].tools, [{ googleMaps: {} }]);
+    assert.deepEqual(grounded[0].toolConfig.retrievalConfig.latLng, { latitude: 10.95, longitude: 108.2 });
+    assert.match(grounded[0].contents[0].parts[0].text, /Dua Homestay, Mui Ne/);
+    assert.deepEqual(out.notes, []);
+
+    seen.length = 0;
+    const saved = await (await ask({ topic: 'gym', place: { name: 'Dua Homestay' } })).json();
+    assert.equal(saved.answer, '', 'a saved check has only Google Maps to search');
+    assert.ok(saved.maps.answer);
+    assert.equal(seen.filter((b) => !b.tools).length, 0);
+
+    const off = await ask({ topic: 'gym', text: 'used the gym', place }, { MAPS_REVIEW_SEARCH: 'off' });
+    assert.equal((await off.json()).maps, null);
+    assert.equal((await ask({ topic: 'gym', place }, { MAPS_REVIEW_SEARCH: 'off' })).status, 400, 'nothing left to search');
+  } finally {
+    f.restore();
+  }
+});
+
+test('review search: a failed Google Maps search becomes a note', async () => {
+  const GEMINI_RELAY = { jurisdiction: () => ({ idFromName: (n) => n, get: () => ({ generate: async (model, raw) => (JSON.parse(raw).tools
+    ? { status: 403, body: JSON.stringify({ error: { message: 'Grounding is not available on the free tier' } }) }
+    : { status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ answer: 'No one mentions it.', mentions: [] }) }] } }] }) }) }) }) };
+  const res = await askReviews(new Request('https://span.test/api/check/ask', { method: 'POST', body: JSON.stringify({ topic: 'pool', text: 'x', place: { name: 'Dua' } }) }), { GEMINI_API_KEY: 'g', GEMINI_RELAY });
+  const out = await res.json();
+  assert.equal(out.answer, 'No one mentions it.');
+  assert.equal(out.maps, null);
+  assert.match(out.notes[0], /Google Maps search failed: Gemini 403: Grounding is not available.*needs billing.*MAPS_REVIEW_SEARCH=off/);
+});

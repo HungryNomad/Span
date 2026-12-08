@@ -29,6 +29,7 @@ declare global {
     GEMINI_MODEL?: string;
     GYM_PHOTOS?: string;
     GYM_WEB_SEARCH?: string;
+    MAPS_REVIEW_SEARCH?: string;
   }
 }
 
@@ -146,9 +147,9 @@ interface Summary {
 }
 
 /** Largest request accepted, in bytes. */
-const MAX_INPUT = 256 * 1024;
+const MAX_INPUT = 512 * 1024;
 /** Most listing text passed to the LLM, in characters. */
-const MAX_TEXT = 60_000;
+const MAX_TEXT = 200_000;
 /** Default Fireworks model (serverless, JSON-schema output). */
 const DEFAULT_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash";
 /** Gemini model used when `GEMINI_MODEL` isn't set (2.5 Flash-Lite is closed to new keys). */
@@ -994,15 +995,88 @@ const ASK_SCHEMA = {
 /** One review mention of a searched topic. */
 interface Mention { site: string; when: string; tone: "good" | "bad" | "mixed"; quote: string }
 
+/** A Google place to search on Google Maps, as the client sends it back. */
+interface MapsPlace { name: string; address?: string; lat?: number; lng?: number }
+
+/** What a Google Maps search found: an answer, quotes and the places Google cites. */
+interface MapsAnswer { answer: string; mentions: Mention[]; sources: { title: string; url: string }[] }
+
+/**
+ * Asks Gemini, grounded in Google Maps, what Google reviews of a place say
+ * about a topic. That reaches more of its Google reviews than the 5 the
+ * Places API returns. Structured output is asked for first; if Gemini refuses
+ * it together with the Maps tool, the question is asked again for plain JSON text.
+ *
+ * @param env - Bindings (needs `GEMINI_API_KEY`).
+ * @param topic - What to look for, like "gym".
+ * @param place - The matched Google place.
+ * @returns The answer, its quotes and the Google Maps sources to credit.
+ * @throws {Error} When Gemini fails or answers with something that isn't JSON.
+ */
+async function mapsSearch(env: Env, topic: string, place: MapsPlace): Promise<MapsAnswer> {
+  const model = encodeURIComponent(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  const system = [
+    "You help a traveller decide on a hotel or holiday rental. Use Google Maps to read the Google reviews of the one place named.",
+    "Report only what its reviews say about the topic, including close words (for 'gym': fitness room, workout).",
+    "Quote review words only when you have them; never invent a quote. If no review mentions the topic, say so and return no mentions.",
+    "List at most 8 mentions, newest first. In each mention, site is always 'Google'.",
+    "Answer only with JSON matching this schema:",
+    JSON.stringify(ASK_SCHEMA),
+  ].join(" ");
+  const user = `Place: ${place.name}${place.address ? `, ${place.address}` : ""}\nTopic: ${topic}`;
+  const body = (schema: boolean) => JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: "user", parts: [{ text: user }] }],
+    tools: [{ googleMaps: {} }],
+    ...(place.lat !== undefined && place.lng !== undefined && {
+      toolConfig: { retrievalConfig: { latLng: { latitude: place.lat, longitude: place.lng } } },
+    }),
+    generationConfig: { maxOutputTokens: 8192, ...(schema && { responseMimeType: "application/json", responseJsonSchema: ASK_SCHEMA }) },
+  });
+  let res = await geminiGenerate(env, model, body(true));
+  if (res.status === 400 && /mime|schema|json/i.test(res.body)) res = await geminiGenerate(env, model, body(false));
+  const { text: answer, cand } = readGemini(res);
+  const out = parseJson(answer);
+  const chunks: any[] = cand?.groundingMetadata?.groundingChunks ?? [];
+  const sources = chunks.flatMap((c) => {
+    const url = text(c?.maps?.uri, 500), title = text(c?.maps?.title, 120);
+    return url && /^https:\/\//.test(url) && title ? [{ title, url }] : [];
+  }).filter((x, i, all) => all.findIndex((y) => y.url === x.url) === i).slice(0, 5);
+  return { answer: text(out?.answer, 600) ?? "", mentions: cleanMentions(out?.mentions, ["Google"], 8), sources };
+}
+
+/**
+ * Keeps the LLM's review mentions that have a quote and a site it was given.
+ *
+ * @param list - The LLM's mentions.
+ * @param sites - Site names allowed (matched without regard to case).
+ * @param max - Most mentions kept.
+ * @returns Clean mentions.
+ */
+function cleanMentions(list: unknown, sites: string[], max: number): Mention[] {
+  const pick = (name: unknown) => sites.find((s) => s.toLowerCase() === String(name ?? "").trim().toLowerCase());
+  return (Array.isArray(list) ? list : []).slice(0, max).flatMap((m: any) => {
+    const quote = text(m?.quote, 240), where = pick(m?.site);
+    return quote && where
+      ? [{ site: where, when: text(m.when, 30) ?? "", tone: ["good", "bad"].includes(m.tone) ? m.tone : "mixed", quote }]
+      : [];
+  });
+}
+
 /**
  * `POST /api/check/ask`: searches the reviews a check has for one topic
  * (like "gym" or "breakfast") and returns what they say, with quotes.
  * Gemini calls go through the US relay like every other Gemini call.
  *
- * @param req - Request with JSON `{ topic, url?, text?, reviews? }`; `text` is the
- *   listing page as imported and `reviews` are the Google reviews the check returned.
+ * With Gemini and a matched Google place, it also asks Google Maps, which reads
+ * more of the place's Google reviews (off with `MAPS_REVIEW_SEARCH=off`).
+ *
+ * @param req - Request with JSON `{ topic, url?, text?, reviews?, place? }`; `text` is the
+ *   listing page as imported, `reviews` are the Google reviews the check returned and
+ *   `place` is the matched Google place (`{ name, address?, lat?, lng? }`).
  * @param env - Bindings (needs `GEMINI_API_KEY` or `FIREWORKS_API_KEY`).
- * @returns `{ answer, mentions: [{ site, when, tone, quote }] }`.
+ * @returns `{ answer, mentions: [{ site, when, tone, quote }], maps, notes }`, where
+ *   `maps` is `{ answer, mentions, sources: [{ title, url }] }` or null.
  */
 export async function askReviews(req: Request, env: Env): Promise<Response> {
   if (!env.GEMINI_API_KEY && !env.FIREWORKS_API_KEY) return json({ error: "add the secret GEMINI_API_KEY to the span Worker" }, 503);
@@ -1017,7 +1091,12 @@ export async function askReviews(req: Request, env: Env): Promise<Response> {
     const t = text(r?.text, 3000);
     return t ? [{ text: t, rating: Number(r.rating) || 0, when: text(r.when, 30) ?? "", author: "" }] : [];
   });
-  if (!page && !reviews.length) return json({ error: "there are no reviews to search; run the check first" }, 400);
+  const name = text(body?.place?.name, 200);
+  const lat = inRange(body?.place?.lat, -90, 90), lng = inRange(body?.place?.lng, -180, 180);
+  const place: MapsPlace | null = name && env.GEMINI_API_KEY && env.MAPS_REVIEW_SEARCH !== "off"
+    ? { name, address: text(body.place.address, 300), ...(lat !== undefined && lng !== undefined && { lat, lng }) }
+    : null;
+  if (!page && !reviews.length && !place) return json({ error: "there are no reviews to search; run the check first" }, 400);
   const url = text(body?.url, 2000);
   const site = listingSite(url && /^https?:\/\//i.test(url) ? url : undefined);
   const sites = [...(page ? [site] : []), ...(reviews.length ? ["Google"] : [])];
@@ -1035,19 +1114,15 @@ export async function askReviews(req: Request, env: Env): Promise<Response> {
     page && `Text of the listing page on ${site} (its reviews are ${site} reviews, anywhere in it):\n${page}`,
     reviews.length && `Google reviews:\n${reviews.map((r) => `- ${r.when.slice(0, 10)} · ${r.rating}★ · ${r.text}`).join("\n")}`,
   ].filter(Boolean).join("\n\n");
-  try {
-    const out = await askLlm(env, system, user, ASK_SCHEMA, "ReviewSearch");
-    const pick = (name: unknown) => sites.find((s) => s.toLowerCase() === String(name ?? "").trim().toLowerCase());
-    const mentions: Mention[] = (Array.isArray(out?.mentions) ? out.mentions : []).slice(0, 12).flatMap((m: any) => {
-      const quote = text(m?.quote, 240), where = pick(m?.site);
-      return quote && where
-        ? [{ site: where, when: text(m.when, 30) ?? "", tone: ["good", "bad"].includes(m.tone) ? m.tone : "mixed", quote }]
-        : [];
-    });
-    return json({ answer: text(out?.answer, 600) ?? "", mentions });
-  } catch (err) {
-    return json({ error: `the search didn't run: ${(err as Error).message}` }, 502);
-  }
+  const notes: string[] = [];
+  const [read, maps] = await Promise.all([
+    sites.length ? attempt(notes, "Review search", () => askLlm(env, system, user, ASK_SCHEMA, "ReviewSearch")) : null,
+    place ? attempt(notes, "Google Maps search", () => mapsSearch(env, topic, place).catch((err: Error) => {
+      throw new Error(`${err.message}. Google Maps in Gemini needs billing on for the key, or set MAPS_REVIEW_SEARCH=off`);
+    })) : null,
+  ]);
+  if (!read && !maps) return json({ error: `the search didn't run: ${notes.join(" ")}` }, 502);
+  return json({ answer: text(read?.answer, 600) ?? "", mentions: cleanMentions(read?.mentions, sites, 12), maps, notes });
 }
 
 /**
@@ -1175,6 +1250,17 @@ async function askGemini(env: Env, system: string, user: string, schema: object,
       maxOutputTokens: 8192,
     },
   }));
+  return readGemini(res).text;
+}
+
+/**
+ * Reads a `generateContent` answer: its text (thoughts left out) and the first candidate.
+ *
+ * @param res - Status and body as {@link geminiGenerate} returns them.
+ * @returns `{ text, cand }`.
+ * @throws {Error} On an HTTP error, a blocked request or a cut-off answer.
+ */
+function readGemini(res: RelayAnswer): { text: string; cand: any } {
   let data: any = {};
   try {
     data = JSON.parse(res.body);
@@ -1185,7 +1271,8 @@ async function askGemini(env: Env, system: string, user: string, schema: object,
   if (data.promptFeedback?.blockReason) throw new Error(`Gemini blocked the request (${data.promptFeedback.blockReason})`);
   const cand = data.candidates?.[0];
   if (cand?.finishReason === "MAX_TOKENS") throw new Error("the summary was cut off");
-  return (cand?.content?.parts ?? []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text ?? "").join("");
+  const text = (cand?.content?.parts ?? []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text ?? "").join("");
+  return { text, cand };
 }
 
 /**

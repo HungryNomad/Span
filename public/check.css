@@ -88,3 +88,5 @@
 .ck-said q { display: block; margin-top: 2px; }
 .tone-good { border-color: var(--c-green); }
 .tone-bad { border-color: var(--danger); }
+.ck-maps { margin-top: 10px; }
+.ck-maps h4 { margin: 0; font-size: 13px; color: var(--ink-2); }
