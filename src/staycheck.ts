@@ -1204,6 +1204,69 @@ export async function callGemini(key: string, model: string, body: string): Prom
   return { status: res.status, body: await res.text() };
 }
 
+/** Free Google searches a month for Gemini 3 grounding (Search and Maps together). */
+export const FREE_GROUNDED = 5000;
+
+/**
+ * The one shared relay object, kept in the US: the "us" jurisdiction holds it
+ * there, and the hint picks the west coast within it on first creation.
+ *
+ * @param ns - The `GEMINI_RELAY` namespace.
+ * @returns Its stub.
+ */
+const relayStub = (ns: NonNullable<Env["GEMINI_RELAY"]>) => {
+  const us = ns.jurisdiction("us");
+  return us.get(us.idFromName("gemini"), { locationHint: "wnam" });
+};
+
+/**
+ * Counts the Google searches one Gemini call used, the way Google bills
+ * grounding on Gemini 3: per search query, at least one per grounded request.
+ * Calls without a built-in tool, and failed calls, count nothing.
+ *
+ * @param body - The request body as JSON text.
+ * @param answer - Google's answer.
+ * @returns Searches used.
+ */
+export function groundedSearches(body: string, answer: RelayAnswer): number {
+  if (answer.status !== 200) return 0;
+  try {
+    const tools = JSON.parse(body)?.tools;
+    if (!Array.isArray(tools) || !tools.length) return 0;
+    const queries = JSON.parse(answer.body)?.candidates?.[0]?.groundingMetadata?.webSearchQueries;
+    return Math.max(1, Array.isArray(queries) ? queries.length : 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The calendar month Google's free searches reset on, as `YYYY-MM` in UTC.
+ *
+ * @param at - The moment; defaults to now.
+ * @returns The month key.
+ */
+export const usageMonth = (at = new Date()): string => at.toISOString().slice(0, 7);
+
+/**
+ * `GET /api/check/usage`: how many Google searches Gemini has made this month
+ * through the relay, against the free 5,000. It's Span's own count, so calls
+ * made with the same key elsewhere aren't in it.
+ *
+ * @param _req - The request.
+ * @param env - Bindings.
+ * @returns `{ month, used, free }`; `used` is null when there's no relay to count.
+ */
+export async function checkUsage(_req: Request, env: Env): Promise<Response> {
+  const month = usageMonth();
+  if (!env.GEMINI_RELAY) return json({ month, used: null, free: FREE_GROUNDED });
+  try {
+    return json({ month, used: await relayStub(env.GEMINI_RELAY).searches(month), free: FREE_GROUNDED });
+  } catch (err) {
+    return json({ error: `couldn't read the count: ${err instanceof Error ? err.message : String(err)}` }, 502);
+  }
+}
+
 /**
  * Sends a Gemini request through the US relay when it's bound, else straight
  * from this Worker (tests, local runs without the binding).
@@ -1216,10 +1279,8 @@ export async function callGemini(key: string, model: string, body: string): Prom
  */
 export async function geminiGenerate(env: Env, model: string, body: string): Promise<RelayAnswer> {
   if (!env.GEMINI_RELAY) return callGemini(env.GEMINI_API_KEY ?? "", model, body);
-  // The "us" jurisdiction keeps the object in the US; the hint picks the west coast within it on first creation.
-  const us = env.GEMINI_RELAY.jurisdiction("us");
   try {
-    return await us.get(us.idFromName("gemini"), { locationHint: "wnam" }).generate(model, body);
+    return await relayStub(env.GEMINI_RELAY).generate(model, body);
   } catch (err) {
     throw new Error(`the US relay for Gemini didn't answer (${err instanceof Error ? err.message : String(err)})`);
   }

@@ -118,6 +118,12 @@ export const checkStay = (input) => call('POST', '/check', input);
 export const askReviews = (body) => call('POST', '/check/ask', body);
 
 /**
+ * Google searches Gemini has made this month (gym prices and Google Maps), against the free allowance.
+ * @returns {Promise<{ month: string, used: number | null, free: number }>}
+ */
+export const checkUsage = () => call('GET', '/check/usage');
+
+/**
  * Loads image addresses for a gym's remaining Google photos (billed per photo, so only on request).
  * @param {string[]} names Google photo resource names from the check's `morePhotos`.
  * @returns {Promise<{photos: {name: string, url: string}[]}>}

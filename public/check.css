@@ -90,3 +90,10 @@
 .tone-bad { border-color: var(--danger); }
 .ck-maps { margin-top: 10px; }
 .ck-maps h4 { margin: 0; font-size: 13px; color: var(--ink-2); }
+.ck-check { display: flex; gap: 6px; align-items: center; font-size: 14px; margin-top: 8px; }
+.ck-usage { margin-top: 6px; }
+.ck-usage .sh-note { margin: 4px 0 0; }
+.ck-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.ck-bar span { display: block; height: 100%; background: var(--c-green); }
+.ck-bar.near span { background: var(--c-orange); }
+.ck-bar.over span { background: var(--danger); }
