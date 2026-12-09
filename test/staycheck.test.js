@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../public/app/staycheck.js';
 import { normalize } from '../public/app/model.js';
-import { askReviews, checkStay, checkUsage, groundedSearches, lastYear, reviewCutoff, usageMonth, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
+import { askReviews, checkStay, checkUsage, fixAges, groundedSearches, lastYear, monthsAgo, reviewCutoff, usageMonth, gymPhotos, htmlText, isMatch, listingSite, metresBetween, nameWords, nearbyMap, priceLinks, priceSnippets, staticMapQuery, walkMinutes } from '../src/staycheck.ts';
 const { mapSpot, mapSrc, mapView, normCheck, travelText } = S;
 
 /**
@@ -58,6 +58,9 @@ test('saved checks keep known fields within limits', () => {
   assert.deepEqual(d.summary.details, [], 'older checks have no rundown');
   const e = S.normCheck({ at: '2026-12-09', name: 'x', summary: { verdict: 'ok', details: [{ topic: 'Wifi', tone: 'bad', detail: 'About 5 Mbps in the bedroom' }, { topic: 'Noise', tone: 'loud', detail: 'Karaoke until 11 pm' }, { topic: '', detail: 'dropped' }] } });
   assert.deepEqual(e.summary.details, [{ topic: 'Wifi', tone: 'bad', detail: 'About 5 Mbps in the bedroom' }, { topic: 'Noise', tone: 'mixed', detail: 'Karaoke until 11 pm' }]);
+  assert.equal(e.summary.ages, undefined, 'older checks have no counts by age');
+  const g = S.normCheck({ at: '2026-12-09', name: 'x', summary: { verdict: 'ok', ages: { m3: 3, m6: 'x', m12: 10.6 } } });
+  assert.deepEqual(g.summary.ages, { m3: 3, m6: 3, m12: 11 });
   assert.deepEqual(c.nearby.gym.map((p) => p.name), ['Near gym', 'Far gym']);
   assert.deepEqual(c.nearby.food, []);
   assert.equal('extra' in c, false);
@@ -105,6 +108,7 @@ const post = (body) => new Request('https://span.test/api/check', { method: 'POS
 test('checker: match, summary, nearby, gym extras and travel times in one go', async () => {
   const summary = {
     name: 'Dua Homestay', area: 'Mui Ne', verdict: 'Fine.', window: 'Jun - Nov 2026', used: 6, recent: 5, positives: [],
+    ages: { m3: 4, m6: 2.6, m12: 11 },
     sources: [{ site: 'airbnb', count: 4 }, { site: 'Google', count: 2 }, { site: 'TripAdvisor', count: 9 }],
     issues: [{ topic: 'Noise', severity: 'medium', detail: 'Bar next door', mentions: 2, latest: 'Nov 2026', quote: 'loud', sites: ['Google', 'Yelp', 'google'] }],
   };
@@ -131,6 +135,7 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.equal(out.summary.verdict, 'Fine.');
     assert.deepEqual(out.summary.sources, [{ site: 'Airbnb', count: 4 }, { site: 'Google', count: 2 }], 'only sites the reviews came from');
     assert.deepEqual(out.summary.issues[0].sites, ['Google'], 'an issue names its site, once');
+    assert.deepEqual(out.summary.ages, { m3: 4, m6: 4, m12: 11 }, 'review counts by age, never fewer in a longer window');
     assert.deepEqual(out.nearby.gym.map((p) => p.name), ['gym near', 'gym far']);
     assert.deepEqual(out.notes, []);
     const near = out.nearby.gym[0];
@@ -152,6 +157,7 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.match(llm.body.messages[0].content, /Weight newer reviews more/);
     assert.match(llm.body.messages[0].content, /Be specific, never vague/, 'the summary asks for specifics');
     assert.ok(llm.body.response_format.json_schema.schema.properties.details, 'and a topic-by-topic rundown');
+    assert.match(llm.body.messages[0].content, /For ages, count every review.*m3 from \d{4}-\d{2}-\d{2}, m6 from \d{4}-\d{2}-\d{2}, m12 from/, 'the LLM is told the three windows');
     assert.match(llm.body.messages[1].content, /listing page on Airbnb/, 'listing reviews are labelled by site');
     assert.match(llm.body.messages[0].content, /sites: Airbnb, Google\./, 'the LLM is told which site names to use');
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
@@ -510,6 +516,13 @@ test('Google search use: counted per query on grounded calls, read back for the 
   assert.deepEqual(out, { month: usageMonth(), used: 1234, free: 5000 });
   assert.deepEqual(asked, [['us:gemini', usageMonth()]]);
   assert.equal((await (await checkUsage(new Request('https://span.test/api/check/usage'), {})).json()).used, null, 'nothing to count without the relay');
+});
+
+test('reviews: counts by age read sensibly', () => {
+  assert.equal(monthsAgo(3, new Date('2026-12-09T04:00:00Z')), '2026-09-09');
+  assert.deepEqual(fixAges({ m3: 5, m6: 3, m12: -2 }), { m3: 5, m6: 5, m12: 5 });
+  assert.deepEqual(fixAges(undefined), { m3: 0, m6: 0, m12: 0 });
+  assert.deepEqual(fixAges({ m3: '2', m6: 7.4, m12: 20 }), { m3: 2, m6: 7, m12: 20 });
 });
 
 test('reviews: only the last year counts, newest first', () => {

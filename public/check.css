@@ -97,6 +97,10 @@
 .ck-bar span { display: block; height: 100%; background: var(--c-green); }
 .ck-bar.near span { background: var(--c-orange); }
 .ck-bar.over span { background: var(--danger); }
+.ck-ages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 10px; text-align: center; }
+.ck-ages > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px; }
+.ck-ages b { display: block; font-size: 20px; }
+.ck-ages span { font-size: 12px; opacity: .75; }
 .ck-details { display: grid; gap: 6px; margin: 0; font-size: 14px; }
 .ck-details > div { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
 .ck-details dt { font-weight: 600; }
