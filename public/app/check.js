@@ -274,6 +274,7 @@ function summaryView(s) {
   return `<p class="ck-verdict">${esc(s.verdict)}</p>
     <p class="sh-note">${esc(basedOn(s))}</p>
     ${issues ? `<h3>Possible issues</h3><ul class="ck-issues">${issues}</ul>` : '<p>No recurring problems in the reviews.</p>'}
+    ${s.details?.length ? `<h3>What guests report</h3><dl class="ck-details">${s.details.map((d) => `<div class="tone-${esc(d.tone)}"><dt>${esc(d.topic)}</dt><dd>${esc(d.detail)}</dd></div>`).join('')}</dl>` : ''}
     ${s.positives.length ? `<h3>Guests like</h3><ul class="ck-likes">${s.positives.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
 }
 

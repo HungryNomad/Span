@@ -97,3 +97,7 @@
 .ck-bar span { display: block; height: 100%; background: var(--c-green); }
 .ck-bar.near span { background: var(--c-orange); }
 .ck-bar.over span { background: var(--danger); }
+.ck-details { display: grid; gap: 6px; margin: 0; font-size: 14px; }
+.ck-details > div { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
+.ck-details dt { font-weight: 600; }
+.ck-details dd { margin: 0; }
