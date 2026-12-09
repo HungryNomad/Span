@@ -62,6 +62,7 @@ export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123
  * @property {number} recent
  * @property {{ site: string, count: number }[]} sources Reviews used per site (empty on older checks).
  * @property {Issue[]} issues
+ * @property {{ topic: string, tone: string, detail: string }[]} details Topic-by-topic rundown (empty on older checks).
  * @property {string[]} positives
  */
 
@@ -371,15 +372,17 @@ export function normCheck(r) {
   const s = r.summary;
   if (s && typeof s === 'object' && str(s.verdict, 1)) {
     out.summary = {
-      verdict: str(s.verdict, 500), window: str(s.window, 60), used: Math.max(0, Math.round(num(s.used, 0))), recent: Math.max(0, Math.round(num(s.recent, 0))),
+      verdict: str(s.verdict, 800), window: str(s.window, 60), used: Math.max(0, Math.round(num(s.used, 0))), recent: Math.max(0, Math.round(num(s.recent, 0))),
       sources: (Array.isArray(s.sources) ? s.sources : []).filter((/** @type {any} */ x) => x && str(x.site, 1)).slice(0, 4)
         .map((/** @type {any} */ x) => ({ site: str(x.site, 40), count: Math.max(0, Math.round(num(x.count, 0))) })),
       issues: (Array.isArray(s.issues) ? s.issues : []).slice(0, 10).filter((/** @type {any} */ i) => i && str(i.topic, 1)).map((/** @type {any} */ i) => ({
-        topic: str(i.topic, 60), severity: ['high', 'medium', 'low'].includes(i.severity) ? i.severity : 'low', detail: str(i.detail, 300),
+        topic: str(i.topic, 60), severity: ['high', 'medium', 'low'].includes(i.severity) ? i.severity : 'low', detail: str(i.detail, 500),
         mentions: Math.max(0, Math.round(num(i.mentions, 0))), latest: str(i.latest, 30), quote: str(i.quote, 160),
         sites: (Array.isArray(i.sites) ? i.sites : []).map((/** @type {unknown} */ x) => str(x, 40)).filter(Boolean).slice(0, 4),
       })),
-      positives: (Array.isArray(s.positives) ? s.positives : []).map((/** @type {unknown} */ p) => str(p, 160)).filter(Boolean).slice(0, 5),
+      details: (Array.isArray(s.details) ? s.details : []).filter((/** @type {any} */ d) => d && str(d.topic, 1) && str(d.detail, 1)).slice(0, 12)
+        .map((/** @type {any} */ d) => ({ topic: str(d.topic, 40), tone: ['good', 'bad'].includes(d.tone) ? d.tone : 'mixed', detail: str(d.detail, 500) })),
+      positives: (Array.isArray(s.positives) ? s.positives : []).map((/** @type {unknown} */ p) => str(p, 220)).filter(Boolean).slice(0, 6),
     };
   }
   if (r.nearby && typeof r.nearby === 'object') {

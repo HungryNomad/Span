@@ -55,6 +55,9 @@ test('saved checks keep known fields within limits', () => {
   const d = S.normCheck({ at: '2026-12-07', name: 'x', summary: { verdict: 'ok', sources: [{ site: 'Airbnb', count: 3.4 }, { count: 2 }], issues: [{ topic: 'Wifi', sites: ['Google', 5] }] } });
   assert.deepEqual(d.summary.sources, [{ site: 'Airbnb', count: 3 }]);
   assert.deepEqual(d.summary.issues[0].sites, ['Google']);
+  assert.deepEqual(d.summary.details, [], 'older checks have no rundown');
+  const e = S.normCheck({ at: '2026-12-09', name: 'x', summary: { verdict: 'ok', details: [{ topic: 'Wifi', tone: 'bad', detail: 'About 5 Mbps in the bedroom' }, { topic: 'Noise', tone: 'loud', detail: 'Karaoke until 11 pm' }, { topic: '', detail: 'dropped' }] } });
+  assert.deepEqual(e.summary.details, [{ topic: 'Wifi', tone: 'bad', detail: 'About 5 Mbps in the bedroom' }, { topic: 'Noise', tone: 'mixed', detail: 'Karaoke until 11 pm' }]);
   assert.deepEqual(c.nearby.gym.map((p) => p.name), ['Near gym', 'Far gym']);
   assert.deepEqual(c.nearby.food, []);
   assert.equal('extra' in c, false);
@@ -147,6 +150,8 @@ test('checker: match, summary, nearby, gym extras and travel times in one go', a
     assert.doesNotMatch(llm.body.messages[1].content, /Ancient complaint/, 'reviews older than a year are left out');
     assert.match(llm.body.messages[0].content, /last 12 months, dated \d{4}-\d{2}-\d{2} or later/);
     assert.match(llm.body.messages[0].content, /Weight newer reviews more/);
+    assert.match(llm.body.messages[0].content, /Be specific, never vague/, 'the summary asks for specifics');
+    assert.ok(llm.body.response_format.json_schema.schema.properties.details, 'and a topic-by-topic rundown');
     assert.match(llm.body.messages[1].content, /listing page on Airbnb/, 'listing reviews are labelled by site');
     assert.match(llm.body.messages[0].content, /sites: Airbnb, Google\./, 'the LLM is told which site names to use');
     const gymSearch = f.calls.find((c) => c.url.endsWith(':searchNearby') && c.body.includedTypes[0] === 'gym');
