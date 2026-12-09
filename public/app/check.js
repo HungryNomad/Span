@@ -265,6 +265,18 @@ async function askReviews(f) {
 }
 
 /**
+ * How many reviews the check saw in the last 3, 6 and 12 months, as three
+ * figures; empty on older checks that didn't count them.
+ * @param {import('./staycheck.js').Summary} s
+ * @returns {string}
+ */
+function agesView(s) {
+  if (!s.ages) return '';
+  const cell = (/** @type {number} */ n, /** @type {number} */ m) => `<div><b>${n}</b><span>last ${m} months</span></div>`;
+  return `<div class="ck-ages" aria-label="Reviews seen">${cell(s.ages.m3, 3)}${cell(s.ages.m6, 6)}${cell(s.ages.m12, 12)}</div>`;
+}
+
+/**
  * The review summary: verdict, issues by severity, what guests like.
  * @param {import('./staycheck.js').Summary} s
  * @returns {string}
@@ -273,6 +285,7 @@ function summaryView(s) {
   const issues = s.issues.map((i) => `<li class="ck-issue sev-${esc(i.severity)}"><div><span class="ck-sev">${SEV[i.severity] ?? ''}</span> <b>${esc(i.topic)}</b>${i.sites?.length ? ` · on ${esc(siteList(i.sites))}` : ''}${i.mentions ? ` · ${i.mentions} mention${i.mentions === 1 ? '' : 's'}` : ''}${i.latest ? ` · latest ${esc(i.latest)}` : ''}</div><div>${esc(i.detail)}</div>${i.quote ? `<q>${esc(i.quote)}</q>` : ''}</li>`).join('');
   return `<p class="ck-verdict">${esc(s.verdict)}</p>
     <p class="sh-note">${esc(basedOn(s))}</p>
+    ${agesView(s)}
     ${issues ? `<h3>Possible issues</h3><ul class="ck-issues">${issues}</ul>` : '<p>No recurring problems in the reviews.</p>'}
     ${s.details?.length ? `<h3>What guests report</h3><dl class="ck-details">${s.details.map((d) => `<div class="tone-${esc(d.tone)}"><dt>${esc(d.topic)}</dt><dd>${esc(d.detail)}</dd></div>`).join('')}</dl>` : ''}
     ${s.positives.length ? `<h3>Guests like</h3><ul class="ck-likes">${s.positives.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;

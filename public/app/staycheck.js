@@ -61,6 +61,7 @@ export const MAP_LABELS = /** @type {Record<NearbyKind, string>} */ ({ gym: '123
  * @property {number} used
  * @property {number} recent
  * @property {{ site: string, count: number }[]} sources Reviews used per site (empty on older checks).
+ * @property {{ m3: number, m6: number, m12: number }} [ages] Reviews seen in the last 3, 6 and 12 months (missing on older checks).
  * @property {Issue[]} issues
  * @property {{ topic: string, tone: string, detail: string }[]} details Topic-by-topic rundown (empty on older checks).
  * @property {string[]} positives
@@ -238,6 +239,18 @@ const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
 /**
+ * Review counts over the last 3, 6 and 12 months: whole, non-negative, and
+ * never fewer in a longer window than in a shorter one.
+ * @param {any} a
+ * @returns {{ m3: number, m6: number, m12: number }}
+ */
+function ages(a) {
+  const n = (/** @type {unknown} */ v) => Math.max(0, Math.round(num(v, 0)));
+  const m3 = n(a.m3), m6 = Math.max(m3, n(a.m6));
+  return { m3, m6, m12: Math.max(m6, n(a.m12)) };
+}
+
+/**
  * An http(s) link, or ''.
  * @param {unknown} v
  * @returns {string}
@@ -375,6 +388,7 @@ export function normCheck(r) {
       verdict: str(s.verdict, 800), window: str(s.window, 60), used: Math.max(0, Math.round(num(s.used, 0))), recent: Math.max(0, Math.round(num(s.recent, 0))),
       sources: (Array.isArray(s.sources) ? s.sources : []).filter((/** @type {any} */ x) => x && str(x.site, 1)).slice(0, 4)
         .map((/** @type {any} */ x) => ({ site: str(x.site, 40), count: Math.max(0, Math.round(num(x.count, 0))) })),
+      ...(s.ages && typeof s.ages === 'object' ? { ages: ages(s.ages) } : {}),
       issues: (Array.isArray(s.issues) ? s.issues : []).slice(0, 10).filter((/** @type {any} */ i) => i && str(i.topic, 1)).map((/** @type {any} */ i) => ({
         topic: str(i.topic, 60), severity: ['high', 'medium', 'low'].includes(i.severity) ? i.severity : 'low', detail: str(i.detail, 500),
         mentions: Math.max(0, Math.round(num(i.mentions, 0))), latest: str(i.latest, 30), quote: str(i.quote, 160),
